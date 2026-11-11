@@ -373,7 +373,7 @@ question the study must answer).
   config, no main change.
 - **Config verification (local):** `info.yaml` parses
   (`yaml.safe_load`, tiles = `8x4`).
-- **Local bench re-run:** Full 643-check Verilator suite started on dev/8x4 2026-11-10 and still running when this doc was committed; the branch CI run triggered by the first push is the authoritative gate. Local result to be appended here once the run completes.
+- **Local bench re-run:** Full Verilator suite on dev/8x4 2026-11-10: PASS 643/643 - pe 357, host 139, observer 35, top 112 (bench test/run_verilator.sh all, Verilator 5.053). The config-only change and the new doc touch no RTL, so this is the expected result; branch CI on push remains the authoritative gate.
 - **Branch CI:** NOT TRIGGERED — no docs/test runs exist for
   `dev/8x4` because the branch has never been pushed (push blocker
   below). There is nothing to wait on and nothing has failed; the
