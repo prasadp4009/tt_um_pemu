@@ -21,6 +21,7 @@ PE_EXPOSE = [
     "tt_um_pemu_pe/ts", "tt_um_pemu_pe/cts_hi", "tt_um_pemu_pe/cts_pins",
     "tt_um_pemu_pe/ecnt", "tt_um_pemu_pe/wait_hit", "tt_um_pemu_pe/w_entry_hit",
     "tt_um_pemu_pe/sticky",
+    "tt_um_pemu_pe/dram_addr_r", "tt_um_pemu_pe/dram_autoinc_r",
     "tt_um_pemu_pe/regs[3]", "tt_um_pemu_pe/regs[6]", "tt_um_pemu_pe/regs[7]",
     "tt_um_pemu_pe/halted", "tt_um_pemu_pe/flag_c",
     "tt_um_pemu_pe/alu_a", "tt_um_pemu_pe/alu_b", "tt_um_pemu_pe/sub_op",
@@ -43,6 +44,8 @@ PE_WIRES = """
     wire h_wait_hit, h_w_entry_hit;
     wire [4:0] h_sticky;
     wire [15:0] h_regs3, h_regs6, h_regs7;
+    wire [9:0] h_dram_addr;
+    wire h_dram_autoinc;
     wire [7:0] h_pins_sync;
     wire [8:0] h_imem_addr = imem_addr;
     wire h_halted, h_flag_c, h_sub_op;
@@ -56,6 +59,8 @@ PE_INST = """
         .prog_wen(1'b0), .prog_ren(1'b0), .prog_dout(),
         .imem_addr(imem_addr), .imem_men(), .imem_ren(), .imem_wen(),
         .imem_din(), .imem_bm(), .imem_dout(imem_dout),
+        .dram_addr(), .dram_men(), .dram_ren(), .dram_wen(),
+        .dram_din(), .dram_bm(), .dram_dout(32'd0),
         .pins_in(PINSIN), .pins_out(), .pins_oe(), .pins_sync(h_pins_sync),
         .tx_data(), .tx_push(), .tx_full(1'b0),
         .rx_data(16'd0), .rx_pull(), .rx_empty(1'b1),
@@ -74,6 +79,7 @@ PE_INST = """
         .ts(h_ts), .cts_hi(h_cts_hi), .cts_pins(h_cts_pins),
         .ecnt(h_ecnt), .wait_hit(h_wait_hit), .w_entry_hit(h_w_entry_hit),
         .sticky(h_sticky),
+        .dram_addr_r(h_dram_addr), .dram_autoinc_r(h_dram_autoinc),
         .\\regs[3] (h_regs3), .\\regs[6] (h_regs6), .\\regs[7] (h_regs7),
         .halted(h_halted), .flag_c(h_flag_c),
         .alu_a(h_alu_a), .alu_b(h_alu_b), .sub_op(h_sub_op)

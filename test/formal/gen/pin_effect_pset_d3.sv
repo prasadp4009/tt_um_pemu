@@ -34,6 +34,8 @@ module formal_top (input wire clk);
     wire h_wait_hit, h_w_entry_hit;
     wire [4:0] h_sticky;
     wire [15:0] h_regs3, h_regs6, h_regs7;
+    wire [9:0] h_dram_addr;
+    wire h_dram_autoinc;
     wire [7:0] h_pins_sync;
 
     tt_um_pemu_pe dut (
@@ -42,6 +44,8 @@ module formal_top (input wire clk);
         .prog_wen(1'b0), .prog_ren(1'b0), .prog_dout(),
         .imem_addr(imem_addr), .imem_men(), .imem_ren(), .imem_wen(),
         .imem_din(), .imem_bm(), .imem_dout(imem_dout),
+        .dram_addr(), .dram_men(), .dram_ren(), .dram_wen(),
+        .dram_din(), .dram_bm(), .dram_dout(32'd0),
         .pins_in(8'd0), .pins_out(), .pins_oe(), .pins_sync(h_pins_sync),
         .tx_data(), .tx_push(), .tx_full(1'b0),
         .rx_data(16'd0), .rx_pull(), .rx_empty(1'b1),
@@ -60,6 +64,7 @@ module formal_top (input wire clk);
         .ts(h_ts), .cts_hi(h_cts_hi), .cts_pins(h_cts_pins),
         .ecnt(h_ecnt), .wait_hit(h_wait_hit), .w_entry_hit(h_w_entry_hit),
         .sticky(h_sticky),
+        .dram_addr_r(h_dram_addr), .dram_autoinc_r(h_dram_autoinc),
         .\regs[3] (h_regs3), .\regs[6] (h_regs6), .\regs[7] (h_regs7)
     );
 
