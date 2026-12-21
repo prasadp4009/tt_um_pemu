@@ -10,7 +10,7 @@
 ;
 ; HOST COMMAND WORDS (16-bit, via RX FIFO; responses via TX FIFO):
 ;   0x0001 TX FRAME : PULL ID word (11-bit, MSB-first on wire), PULL DLC
-;                     word (0..2), PULL DLC byte-words (low 8 bits used).
+;                     word (0..8), PULL DLC byte-words (low 8 bits used).
 ;                     Sends one CAN data frame, samples the ACK slot,
 ;                     PUSHes status (0 = ACK dominant, 1 = no ACK),
 ;                     `evt 0`, loop.
@@ -21,16 +21,25 @@
 ;                     frame and PUSHes the ACK status like 0x0001.
 ;   0x00FF HALT     : HLT (host GO wakes).
 ;   other           : PUSH 0xFFFF (unknown), `evt 0`, loop.
-;   DLC > 2         : arg words are consumed and discarded, PUSH 0xFFFF.
+;   DLC > 8         : arg words are consumed and discarded, PUSH 0xFFFF.
 ;
-; DLC CAP = 2 (stated cap): Tarang has no data RAM and the 16 GPRs are fully
-;   allocated (see register map). The data stream (up to 16 bits) must
-;   survive the SOF..DLC fields intact in a register while the DLC field's
-;   own shifter, the ID shifter, and the arbitration flag are also live;
-;   the only spare byte-wide homes are observer sregs, and a 16-bit stream
-;   cannot be reloaded from 8-bit sregs inside the inter-bit gap. DLC 3..8
-;   would need a second stream register that does not exist. All other
-;   fields are DLC-independent loops, so the cap is a data-length limit.
+; DLC 0..8 (full CAN 2.0A range): the payload is buffered in the data RAM
+;   (DRAM window, docs/isa_dram_addendum.md). Before SOF, firmware packs
+;   the host byte-words pairwise into DRAM halfwords (halfword k =
+;   byte[2k]<<8 | byte[2k+1], odd tail low half 0) at halfword addresses
+;   0..3 via the AUTO_INC write stream. During the data field the stream
+;   shifter r1 is refilled from DRAM at 16-bit boundaries: one
+;   MRS DRAM_DATA inside the normal 10-cycle inter-bit gap (the gap's
+;   pad cycles absorb it), so every bit cell stays exactly 50 cycles and
+;   frame timing never waits on the host or the RAM. This lifts the
+;   former DLC <= 2 cap, which was structural: with no data RAM the
+;   <=16-bit data stream had to survive SOF..DLC in a register while all
+;   16 GPRs were allocated mid-frame.
+;
+; RX BOUNDARY: this firmware is a transmitter. It samples the ACK slot
+;   and monitors arbitration, but it does not receive frames (no
+;   destuff/CRC-check/store path, no bit resynchronization). A CAN
+;   receiver is separate future work; nothing here pretends otherwise.
 ;
 ; FRAME (on wire): SOF(0) | ID 11b MSB-first | RTR=0 | IDE=0 | r0=0 |
 ;   DLC 4b MSB-first | data 8*DLC MSB-first | CRC-15 | CRC-delim(1) |
@@ -55,37 +64,50 @@
 ;   sits at cycle 20 -- still 30 cycles before the cell ends, and the
 ;   peer/monitor drives each cell for its full 50 cycles, so the sample
 ;   is unambiguous. Arbitration combine (sent & arb_en & ~sample) folds
-;   into r11 in-cell. Every inter-bit path (loop iteration via a loop-top
-;   pad that entries skip with a jump, loop exit, section entry, stuff
-;   entry/exit) is padded to exactly I=10; cell-direct gaps (post-CRC)
-;   are padded to their own exact values (19/20 cycles).
+;   into r11 bit0 in-cell. Every inter-bit path (loop iteration via a
+;   loop-top pad that entries skip with a jump, loop exit, section entry,
+;   stuff entry/exit, data-field halfword refill) is padded to exactly
+;   I=10; cell-direct gaps (post-CRC) are padded to their own exact
+;   values (19/20 cycles).
+;
+; DATA FIELD STREAMING: r1 holds the current DRAM halfword, MSB-first;
+;   r7 counts bits left in it. The inter-bit pad maintains r11 = bits in
+;   the NEXT halfword (16, or last_bits 8/16 when the next refill is the
+;   final halfword). At a halfword boundary the gap does
+;   cmp/jmp/MRS DRAM_DATA/sub/mov r7,r11 + extract = 10 cycles: the DRAM
+;   read (AUTO_INC, address pre-presented) costs no extra cell time.
+;   Entry fetches halfword 0 the same way; r11 is preset in setup to
+;   first_bits = min(DLC,2)*8, which doubles as the arbitration-loss
+;   base (bit0 = loss flag; first_bits is even, so bit0 starts clear).
 ;
 ; ARBITRATION: there is NO branch-on-pin instruction in Tarang. The sample
-;   path is PGET -> normalize -> AND-combine in the cell (flag r11), then
-;   the ID loop tests r11 after each bit (CMP + JMP nz): branch-on-sample
+;   path is PGET -> normalize -> AND-combine in the cell (flag r11 bit0),
+;   then the ID loop tests r11 bit0 after each bit: branch-on-sample
 ;   costs ~3-4 cycles of loop overhead and is absorbed in the gap padding.
 ;   On loss: the current bit was sent recessive, so TXD is ALREADY
 ;   recessive; firmware simply never drives the next bit. The abort
 ;   decision completes before the next bit cell begins (measured from
 ;   the PC trace in the golden test; see stretch_results/can.md).
 ;
-; HOST STAGING NOTE: the full command (<= 5 words for DLC<=2) fits the
+; HOST STAGING NOTE: the full command (<= 11 words for DLC=8) fits the
 ;   16-deep RX FIFO, and every PULL is RXNE-guarded (wait_rx), so a host
 ;   that pre-stages the command gets exact 50-cycle cells throughout.
-;   All arg pulls and the data-stream build happen BEFORE SOF, so frame
-;   timing itself never waits on the host.
+;   All arg pulls, the DRAM payload pack, and frame setup happen BEFORE
+;   SOF, so frame timing itself never waits on the host.
 ;
 ; Register map: r0=0 (never written after init), r1=field/stream shifter,
 ;   r2=cell scratch / setup counter, r3=bus sample (0/1, from cell),
 ;   r4=bit into cell / setup temp, r5=crc_en | (DLC==0 ? 2 : 0) flag pack
 ;   (cell gate tests r5 != 0), r6=arb_en / raw DLC (setup only),
 ;   r7=bit counter, r8=CRC-15 (left-aligned) / CRC shifter (CRC loop),
-;   r9=run length, r10=last bit sent, r11=arb_lost accumulator,
-;   r12=0x8B32 (aligned poly), r13=DLC work reg (revDLC) / data stream
-;   relay then ACK status, r14=5 (stuff threshold), r15=1 (R_ONE).
-; Sreg use: EDGE_MASK=b0 stash, EDGE_CFG0=b1 stash then revDLC,
-;   EDGE_CFG1=total data bits, WMARK=CRC bit count (15);
-;   VALUE/MASK = send_bit stash.
+;   r9=run length, r10=last bit sent,
+;   r11=first_bits preset / arb-loss flag (bit0) / next-halfword bits,
+;   r12=0x8B32 (aligned poly), r13=DLC work reg (revDLC) / DRAM refills
+;   remaining (data field) / ACK status, r14=5 (stuff threshold),
+;   r15=1 (R_ONE).
+; Sreg use: EDGE_MASK=last_bits, EDGE_CFG0=revDLC, EDGE_CFG1=refills,
+;   WMARK=CRC bit count (15); VALUE/MASK = send_bit stash;
+;   DRAM_ADDR/DRAM_DATA/DRAM_CTL = payload buffer window.
 ; =============================================================================
 
 ; ---- init: R_ONE idiom (CAN variant), pin config, constants -----------------
@@ -148,10 +170,10 @@ do_tx:
         call wait_rx
         pull r11                ; ID word
         call wait_rx
-        pull r13                ; DLC word (raw, 0..2)
-        ldi r2, 0x0002
-        add r2, r2, r15         ; r2 = 3
-        sub r4, r13, r2         ; C=1 iff DLC >= 3 (i.e. DLC > cap)
+        pull r13                ; DLC word (raw, 0..8)
+        ldi r2, 0x0008
+        add r2, r2, r15         ; r2 = 9
+        sub r4, r13, r2         ; C=1 iff DLC >= 9 (i.e. DLC > cap)
         jmp dlc_big, c
         jmp pull_data
 do_arb:
@@ -160,7 +182,7 @@ do_arb:
         xor r13, r13, r13       ; DLC = 0
         jmp pull_data
 
-; DLC > 2: consume + discard DLC words, report 0xFFFF
+; DLC > 8: consume + discard DLC words, report 0xFFFF
 dlc_big:
         mov r7, r13             ; words to discard
 dlc_big_loop:
@@ -169,35 +191,51 @@ dlc_big_loop:
         djnz r7, dlc_big_loop
         jmp push_ffff
 
-; ---- pull data bytes into sreg stash (b0 -> EDGE_MASK, b1 -> EDGE_CFG0) ------
+; ---- pull payload bytes, pack pairs into DRAM halfwords ----------------------
+; halfword k = byte[2k]<<8 | byte[2k+1] (odd tail: low half 0), stored at
+; DRAM halfword address k via the AUTO_INC write stream. Setup only.
 pull_data:
         cmp r13, r0
         jmp frame, z            ; DLC == 0
+        msr r15, DRAM_CTL       ; AUTO_INC = 1
+        msr r0, DRAM_ADDR       ; addr = 0
+        mov r7, r13             ; bytes remaining
+pack_loop:
         call wait_rx
-        pull r4
-        msr r4, EDGE_MASK       ; b0
-        sub r2, r13, r15        ; DLC-1: == 0 iff DLC == 1
-        jmp frame, z
+        pull r4                 ; even byte
+        call align8             ; r4 = byte << 8 (clobbers r2)
+        sub r7, r7, r15
+        jmp pack_store, z       ; odd tail: low half stays 0
         call wait_rx
-        pull r4
-        msr r4, EDGE_CFG0       ; b1
+        pull r2                 ; odd byte
+        ldi r6, 0x00FE
+        add r6, r6, r15         ; 0x00FF mask (ldi is even-only)
+        and r2, r2, r6          ; low 8 bits only
+        or r4, r4, r2
+        sub r7, r7, r15
+pack_store:
+        msr r4, DRAM_DATA       ; mem[addr++] = halfword
+        cmp r7, r0
+        jmp pack_loop, nz
 
 ; ---- frame setup (NOT timing-critical: all before SOF) ------------------------
 frame:
         mov r6, r13             ; r6 = raw DLC (setup temp)
-        xor r13, r13, r13       ; data stream = 0
-        cmp r6, r0
-        jmp hi_done, z
-        mrs r4, EDGE_MASK       ; b0
-        call align8             ; r4 = byte << 8
-        or r13, r13, r4
-        ldi r2, 0x0002
-        cmp r6, r2
-        jmp hi_done, z          ; DLC == 1
-        mrs r4, EDGE_CFG0       ; b1
-        call align8
-        or r13, r13, r4
-hi_done:
+        ; refills = ceil(DLC/2)-1 (DLC=0 -> 0xFFFF, never read: data skipped)
+        mov r2, r6
+        add r2, r2, r15         ; DLC+1
+        shr r2, r2, r15         ; nhw = (DLC+1)>>1
+        sub r2, r2, r15         ; refills = nhw-1
+        msr r2, EDGE_CFG1       ; refills
+        ; last_bits = DLC odd ? 8 : 16
+        ldi r2, 0x0010          ; 16
+        mov r4, r6
+        and r4, r4, r15         ; DLC & 1
+        jmp last_done, z
+        ldi r2, 0x0008          ; 8
+last_done:
+        msr r2, EDGE_MASK       ; last_bits
+        msr r0, DRAM_ADDR       ; rewind window (also turnaround bubble)
         ; revDLC (bit-reversed DLC nibble, for the DLC loop's LSB extractor)
         mov r4, r6
         xor r2, r2, r2
@@ -213,12 +251,7 @@ rev_set:
         or r2, r2, r15          ; bit = 1
 rev_next:
         djnz r7, rev_loop
-        msr r2, EDGE_CFG0       ; revDLC (b1 stash consumed)
-        mov r2, r6
-        add r2, r2, r2
-        add r2, r2, r2
-        add r2, r2, r2          ; r2 = total data bits = DLC*8
-        msr r2, EDGE_CFG1
+        msr r2, EDGE_CFG0       ; revDLC
         ldi r2, 0x000E
         add r2, r2, r15         ; 15
         msr r2, WMARK           ; CRC bit count for both CRC entries
@@ -231,7 +264,15 @@ id_align:
         djnz r2, id_align
         xor r8, r8, r8          ; CRC = 0
         xor r9, r9, r9          ; run = 0
-        xor r11, r11, r11       ; arb_lost = 0
+        ; r11 = first_bits = min(DLC,2)*8 (arb-loss base, bit0 = loss)
+        xor r11, r11, r11       ; DLC = 0 -> 0
+        cmp r6, r0
+        jmp first_done, z
+        ldi r11, 0x0008         ; DLC = 1 -> 8
+        cmp r6, r15
+        jmp first_done, z
+        ldi r11, 0x0010         ; DLC >= 2 -> 16
+first_done:
         ; r5 = crc_en(1) | skip-data flag (2) if DLC == 0
         mov r5, r15
         cmp r6, r0
@@ -249,7 +290,7 @@ sof:
         add r7, r7, r15         ; 11 ID bits
 
 ; ---- ID field loop (arb check after every bit) --------------------------------
-; iteration inter = arbcheck(2)+bottom pad sleep2(3)+djnz(1)+extract(4) = 10
+; iteration inter = arbcheck(3)+bottom pad sleep1(2)+djnz(1)+extract(4) = 10
 ; (pad at bottom; ID exit pays it and RTR's setup is sized to compensate)
 id_loop:
         shl r1, r1, r15         ; C = next ID bit
@@ -261,13 +302,14 @@ id_b1:
         mov r0, r0
 id_send:
         call send_bit
-        cmp r11, r0             ; arbitration lost?
+        mov r2, r11             ; arbitration lost? (bit0 of r11)
+        and r2, r2, r15
         jmp abort, nz
-        sleep 2
+        sleep 1
         djnz r7, id_loop
 
 ; ---- RTR / IDE / r0 (all dominant 0, crc_en via r5, arb_en=0) -----------------
-; ID-exit -> RTR inter = arbcheck(2)+sleep2(3)+djnz(1)+setup(4) = 10;
+; ID-exit -> RTR inter = arbcheck(3)+sleep1(2)+djnz(1)+setup(4) = 10;
 ; single->single inter = setup(10).
         xor r4, r4, r4          ; RTR = 0
         xor r6, r6, r6          ; arb_en = 0
@@ -280,15 +322,13 @@ id_send:
         sleep 8
         call send_bit           ; r0
 
-; ---- DLC field (4 bits, LSB-extractor over revDLC in r13) ---------------------
-; entry: stream moves r13->r1, revDLC loaded into r13.
-; entry inter = mov(1)+mrs(1)+ldi(1)+sleep1(2)+jmp(1)+extract(4) = 10;
+; ---- DLC field (4 bits, LSB-extractor over revDLC in r13) --------------------
+; entry inter = mrs(1)+ldi(1)+sleep2(3)+jmp(1)+extract(4) = 10;
 ; iteration inter = djnz(1)+top pad sleep4(5)+extract(4) = 10 (entries
 ; jump to dlc_loop, skipping the pad).
-        mov r1, r13             ; data stream -> r1 (ready for data field)
         mrs r13, EDGE_CFG0      ; r13 = revDLC (LSB = first DLC bit)
         ldi r7, 0x0004
-        sleep 1
+        sleep 2
         jmp dlc_loop
 dlc_loop_pad:
         sleep 4
@@ -309,16 +349,26 @@ dlc_loop:
         jmp crc_loop
 
 ; ---- data field entry ----------------------------------------------------------
-; entry inter = djnz(1)+sub(1)+jmp(1)+mrs(1)+sleep0(1)+jmp(1)+extract(4) = 10
+; entry inter = djnz(1)+sub(1)+jmp(1)+mrs(1)+mrs(1)+mov(1)+extract(4) = 10
 data_entry:
-        mrs r7, EDGE_CFG1       ; total bits (stream already in r1)
-        sleep 0
-        jmp data_loop
+        mrs r1, DRAM_DATA       ; fetch halfword 0 (AUTO_INC -> addr 1)
+        mrs r13, EDGE_CFG1      ; refills remaining
+        mov r7, r11             ; bits in halfword 0 (preset in setup)
+        shl r1, r1, r15         ; extract copy (falls into shared tail)
+        jmp dat_b1, c
+        ldi r4, 0x0000
+        jmp dat_send
 
 ; ---- data field loop ------------------------------------------------------------
-; iteration inter = djnz(1)+top pad sleep4(5)+extract(4) = 10
+; interior inter = djnz(1)+pad(5)+extract(4) = 10; the pad maintains
+; r11 = bits in NEXT halfword (last_bits if next refill is last, else 16).
+; boundary inter = djnz(1)+cmp(1)+jmp(1)+mrs(1)+sub(1)+mov(1)+extract(4) = 10.
+; exit inter = djnz(1)+cmp(1)+jmp(1)+xor(1)+mrs(1)+jmp(1)+extract(4) = 10.
 data_loop_pad:
-        sleep 4
+        cmp r13, r15            ; refills == 1 -> next fetch is last halfword
+        jmp pad_norm, nz
+        mrs r11, EDGE_MASK      ; r11 = last_bits
+        sleep 1                 ; pad: cmp+jmp+mrs+sleep1(2) = 5
 data_loop:
         shl r1, r1, r15
         jmp dat_b1, c
@@ -330,11 +380,23 @@ dat_b1:
 dat_send:
         call send_bit
         djnz r7, data_loop_pad
-        ; data exit -> CRC entry: inter = djnz(1)+xor(1)+mrs(1)+sleep1(2)
-        ; +jmp(1)+extract(4) = 10
+        ; halfword exhausted
+        cmp r13, r0             ; refills left?
+        jmp data_done, z
+        mrs r1, DRAM_DATA       ; fetch next halfword (AUTO_INC advances)
+        sub r13, r13, r15       ; refills--
+        mov r7, r11             ; bits in this halfword
+        shl r1, r1, r15         ; extract copy
+        jmp dat_b1, c
+        ldi r4, 0x0000
+        jmp dat_send
+pad_norm:
+        ldi r11, 0x0010         ; next halfword is a full 16 bits
+        sleep 0                 ; pad: cmp+jmp+ldi+sleep0(1)+jmp = 5
+        jmp data_loop
+data_done:
         xor r5, r5, r5          ; crc_en = 0
         mrs r7, WMARK           ; 15
-        sleep 1
         jmp crc_loop
 
 ; ---- CRC field (15 bits MSB-first from aligned crc in r8, crc_en=0) -----------
@@ -353,12 +415,30 @@ crc_send:
         call send_bit
         djnz r7, crc_loop_pad
 
-; ---- CRC delimiter / ACK slot / ACK delimiter / EOF+IFS (direct cell calls) ---
+; ---- CRC delimiter / ACK slot / ACK delimiter / EOF+IFS (direct cell calls) --
 ; cell-direct period: (R-1) + ret_sb(1) + gap + call(1) = 50 (first gap),
 ; then (R-1) + gap + call(1) = 50; R=30.
+; TRAILING STUFF: if the CRC sequence ends in a run of 5, CAN stuffing
+; still applies -- a complement stuff cell goes between CRC and the
+; delimiter. (Latent bug in the DLC<=2 firmware: it never inserted it;
+; only frames whose CRC ends in a 5-run expose it.)
+        cmp r9, r14             ; run == 5 at end of CRC?
+        jmp crc_delim, nz
+        mov r4, r10
+        xor r4, r4, r15         ; stuff bit = ~last
+        sleep 13                ; CRC->stuff gap: djnz+cmp+jmp+mov+xor
+                                ; +sleep13(14) = 19, +call = 20
+        call cell               ; trailing stuff cell
         mov r4, r15             ; CRC delimiter = recessive
-        sleep 16                ; CRC->delim gap: djnz(1)+mov(1)+sleep16(17) = 19
+        sleep 18                ; stuff->delim gap: mov+sleep18(19) = 20
         call cell               ; CRC delim
+        jmp ack_slot
+crc_delim:
+        mov r4, r15             ; CRC delimiter = recessive
+        sleep 14                ; CRC->delim gap: djnz+cmp+jmp+mov
+                                ; +sleep14(15) = 19, +call = 20
+        call cell               ; CRC delim
+ack_slot:
         mov r4, r15             ; ACK slot: drive recessive, sample bus
         sleep 18                ; delim->ACK gap: mov(1)+sleep18(19) = 20
         call cell               ; ACK slot -> r3 = bus sample
@@ -430,7 +510,7 @@ sb_cell:
 ; =============================================================================
 ; cell: send one RAW bit for exactly 30 cycles (call->ret), psetr at cycle 1.
 ;   in:  r4=bit (0/1), r5=crc flag pack (!=0 = CRC on), r6=arb_en
-;   out: r3 = sampled bus bit (RXD, 0/1); r11 |= arb_en & bit & ~sample
+;   out: r3 = sampled bus bit (RXD, 0/1); r11 bit0 |= arb_en & bit & ~sample
 ;   updates: r9/r10 (run/last), r8 (CRC if enabled)
 ;   clobbers r2, r3. Sample: PGET at cell cycle 20 (sync-effective ~18).
 ;   Cycle count (call->ret): call1 + psetr1 + run5 + gate12 +

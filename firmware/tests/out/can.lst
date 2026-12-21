@@ -39,7 +39,7 @@
   38  pull r11
   39  call wait_rx
   40  pull r13
-  41  ldi r2, 0x0002
+  41  ldi r2, 0x0008
   42  add r2, r2, r15
   43  sub r4, r13, r2
   44  jmp dlc_big, c
@@ -55,201 +55,240 @@
   54  jmp push_ffff
   55  cmp r13, r0
   56  jmp frame, z
-  57  call wait_rx
-  58  pull r4
-  59  msr r4, EDGE_MASK
-  60  sub r2, r13, r15
-  61  jmp frame, z
-  62  call wait_rx
-  63  pull r4
-  64  msr r4, EDGE_CFG0
-  65  mov r6, r13
-  66  xor r13, r13, r13
-  67  cmp r6, r0
-  68  jmp hi_done, z
-  69  mrs r4, EDGE_MASK
-  70  call align8
-  71  or r13, r13, r4
-  72  ldi r2, 0x0002
-  73  cmp r6, r2
-  74  jmp hi_done, z
-  75  mrs r4, EDGE_CFG0
-  76  call align8
-  77  or r13, r13, r4
-  78  mov r4, r6
-  79  xor r2, r2, r2
-  80  ldi r7, 0x0004
-  81  shr r4, r4, r15
-  82  jmp rev_set, c
-  83  shl r2, r2, r15
-  84  jmp rev_next
-  85  shl r2, r2, r15
-  86  or r2, r2, r15
-  87  djnz r7, rev_loop
-  88  msr r2, EDGE_CFG0
-  89  mov r2, r6
-  90  add r2, r2, r2
-  91  add r2, r2, r2
-  92  add r2, r2, r2
-  93  msr r2, EDGE_CFG1
-  94  ldi r2, 0x000E
-  95  add r2, r2, r15
-  96  msr r2, WMARK
-  97  mov r1, r11
-  98  ldi r2, 0x0004
-  99  add r2, r2, r15
- 100  shl r1, r1, r15
- 101  djnz r2, id_align
- 102  xor r8, r8, r8
- 103  xor r9, r9, r9
- 104  xor r11, r11, r11
- 105  mov r5, r15
- 106  cmp r6, r0
- 107  jmp sof, nz
- 108  add r5, r5, r15
- 109  add r5, r5, r15
- 110  xor r4, r4, r4
- 111  mov r6, r15
- 112  call send_bit
- 113  sleep 3
- 114  ldi r7, 0x000A
- 115  add r7, r7, r15
- 116  shl r1, r1, r15
- 117  jmp id_b1, c
- 118  ldi r4, 0x0000
- 119  jmp id_send
- 120  mov r4, r15
- 121  mov r0, r0
- 122  call send_bit
- 123  cmp r11, r0
- 124  jmp abort, nz
- 125  sleep 2
- 126  djnz r7, id_loop
- 127  xor r4, r4, r4
- 128  xor r6, r6, r6
- 129  sleep 1
- 130  call send_bit
- 131  xor r4, r4, r4
- 132  sleep 8
+  57  msr r15, DRAM_CTL
+  58  msr r0, DRAM_ADDR
+  59  mov r7, r13
+  60  call wait_rx
+  61  pull r4
+  62  call align8
+  63  sub r7, r7, r15
+  64  jmp pack_store, z
+  65  call wait_rx
+  66  pull r2
+  67  ldi r6, 0x00FE
+  68  add r6, r6, r15
+  69  and r2, r2, r6
+  70  or r4, r4, r2
+  71  sub r7, r7, r15
+  72  msr r4, DRAM_DATA
+  73  cmp r7, r0
+  74  jmp pack_loop, nz
+  75  mov r6, r13
+  76  mov r2, r6
+  77  add r2, r2, r15
+  78  shr r2, r2, r15
+  79  sub r2, r2, r15
+  80  msr r2, EDGE_CFG1
+  81  ldi r2, 0x0010
+  82  mov r4, r6
+  83  and r4, r4, r15
+  84  jmp last_done, z
+  85  ldi r2, 0x0008
+  86  msr r2, EDGE_MASK
+  87  msr r0, DRAM_ADDR
+  88  mov r4, r6
+  89  xor r2, r2, r2
+  90  ldi r7, 0x0004
+  91  shr r4, r4, r15
+  92  jmp rev_set, c
+  93  shl r2, r2, r15
+  94  jmp rev_next
+  95  shl r2, r2, r15
+  96  or r2, r2, r15
+  97  djnz r7, rev_loop
+  98  msr r2, EDGE_CFG0
+  99  ldi r2, 0x000E
+ 100  add r2, r2, r15
+ 101  msr r2, WMARK
+ 102  mov r1, r11
+ 103  ldi r2, 0x0004
+ 104  add r2, r2, r15
+ 105  shl r1, r1, r15
+ 106  djnz r2, id_align
+ 107  xor r8, r8, r8
+ 108  xor r9, r9, r9
+ 109  xor r11, r11, r11
+ 110  cmp r6, r0
+ 111  jmp first_done, z
+ 112  ldi r11, 0x0008
+ 113  cmp r6, r15
+ 114  jmp first_done, z
+ 115  ldi r11, 0x0010
+ 116  mov r5, r15
+ 117  cmp r6, r0
+ 118  jmp sof, nz
+ 119  add r5, r5, r15
+ 120  add r5, r5, r15
+ 121  xor r4, r4, r4
+ 122  mov r6, r15
+ 123  call send_bit
+ 124  sleep 3
+ 125  ldi r7, 0x000A
+ 126  add r7, r7, r15
+ 127  shl r1, r1, r15
+ 128  jmp id_b1, c
+ 129  ldi r4, 0x0000
+ 130  jmp id_send
+ 131  mov r4, r15
+ 132  mov r0, r0
  133  call send_bit
- 134  xor r4, r4, r4
- 135  sleep 8
- 136  call send_bit
- 137  mov r1, r13
- 138  mrs r13, EDGE_CFG0
- 139  ldi r7, 0x0004
- 140  sleep 1
- 141  jmp dlc_loop
- 142  sleep 4
- 143  mov r2, r13
- 144  and r2, r2, r15
- 145  mov r4, r2
- 146  shr r13, r13, r15
- 147  call send_bit
- 148  djnz r7, dlc_loop_pad
- 149  sub r2, r5, r15
- 150  jmp data_entry, z
- 151  xor r5, r5, r5
- 152  mrs r7, WMARK
- 153  jmp crc_loop
- 154  mrs r7, EDGE_CFG1
- 155  sleep 0
- 156  jmp data_loop
- 157  sleep 4
- 158  shl r1, r1, r15
- 159  jmp dat_b1, c
- 160  ldi r4, 0x0000
- 161  jmp dat_send
- 162  mov r4, r15
- 163  mov r0, r0
- 164  call send_bit
- 165  djnz r7, data_loop_pad
- 166  xor r5, r5, r5
- 167  mrs r7, WMARK
- 168  sleep 1
- 169  jmp crc_loop
- 170  sleep 4
- 171  shl r8, r8, r15
- 172  jmp crc_b1, c
- 173  ldi r4, 0x0000
- 174  jmp crc_send
- 175  mov r4, r15
- 176  mov r0, r0
- 177  call send_bit
- 178  djnz r7, crc_loop_pad
- 179  mov r4, r15
- 180  sleep 16
- 181  call cell
- 182  mov r4, r15
- 183  sleep 18
- 184  call cell
- 185  mov r13, r3
- 186  mov r4, r15
- 187  sleep 17
- 188  call cell
- 189  mov r4, r15
- 190  sleep 18
- 191  ldi r7, 0x000A
- 192  call cell
- 193  sleep 18
- 194  djnz r7, eof_loop
- 195  push r13
- 196  evt 0
- 197  jmp cmd_loop
- 198  pset 0x01
- 199  ldi r4, 0xFFA0
- 200  push r4
- 201  evt 0
- 202  jmp cmd_loop
- 203  ldi r2, 0x0008
- 204  shl r4, r4, r15
- 205  djnz r2, al8_loop
- 206  ret 
- 207  msr r4, VALUE
+ 134  mov r2, r11
+ 135  and r2, r2, r15
+ 136  jmp abort, nz
+ 137  sleep 1
+ 138  djnz r7, id_loop
+ 139  xor r4, r4, r4
+ 140  xor r6, r6, r6
+ 141  sleep 1
+ 142  call send_bit
+ 143  xor r4, r4, r4
+ 144  sleep 8
+ 145  call send_bit
+ 146  xor r4, r4, r4
+ 147  sleep 8
+ 148  call send_bit
+ 149  mrs r13, EDGE_CFG0
+ 150  ldi r7, 0x0004
+ 151  sleep 2
+ 152  jmp dlc_loop
+ 153  sleep 4
+ 154  mov r2, r13
+ 155  and r2, r2, r15
+ 156  mov r4, r2
+ 157  shr r13, r13, r15
+ 158  call send_bit
+ 159  djnz r7, dlc_loop_pad
+ 160  sub r2, r5, r15
+ 161  jmp data_entry, z
+ 162  xor r5, r5, r5
+ 163  mrs r7, WMARK
+ 164  jmp crc_loop
+ 165  mrs r1, DRAM_DATA
+ 166  mrs r13, EDGE_CFG1
+ 167  mov r7, r11
+ 168  shl r1, r1, r15
+ 169  jmp dat_b1, c
+ 170  ldi r4, 0x0000
+ 171  jmp dat_send
+ 172  cmp r13, r15
+ 173  jmp pad_norm, nz
+ 174  mrs r11, EDGE_MASK
+ 175  sleep 1
+ 176  shl r1, r1, r15
+ 177  jmp dat_b1, c
+ 178  ldi r4, 0x0000
+ 179  jmp dat_send
+ 180  mov r4, r15
+ 181  mov r0, r0
+ 182  call send_bit
+ 183  djnz r7, data_loop_pad
+ 184  cmp r13, r0
+ 185  jmp data_done, z
+ 186  mrs r1, DRAM_DATA
+ 187  sub r13, r13, r15
+ 188  mov r7, r11
+ 189  shl r1, r1, r15
+ 190  jmp dat_b1, c
+ 191  ldi r4, 0x0000
+ 192  jmp dat_send
+ 193  ldi r11, 0x0010
+ 194  sleep 0
+ 195  jmp data_loop
+ 196  xor r5, r5, r5
+ 197  mrs r7, WMARK
+ 198  jmp crc_loop
+ 199  sleep 4
+ 200  shl r8, r8, r15
+ 201  jmp crc_b1, c
+ 202  ldi r4, 0x0000
+ 203  jmp crc_send
+ 204  mov r4, r15
+ 205  mov r0, r0
+ 206  call send_bit
+ 207  djnz r7, crc_loop_pad
  208  cmp r9, r14
- 209  jmp sb_main, nz
- 210  msr r5, MASK
- 211  mov r4, r10
- 212  xor r4, r4, r15
- 213  xor r5, r5, r5
- 214  mov r0, r0
- 215  call cell
- 216  mrs r5, MASK
- 217  mrs r4, VALUE
- 218  sleep 16
- 219  jmp sb_cell
- 220  sleep 4
- 221  call cell
- 222  ret 
- 223  psetr r4
- 224  cmp r4, r10
- 225  jmp cell_same, z
- 226  mov r9, r15
- 227  mov r10, r4
- 228  jmp cell_rd
- 229  add r9, r9, r15
- 230  sleep 1
- 231  cmp r5, r0
- 232  jmp cell_nc, z
- 233  mov r2, r8
- 234  shl r2, r2, r15
- 235  jmp cell_fb1, c
- 236  mov r2, r4
- 237  jmp cell_fbd
- 238  xor r2, r4, r15
- 239  mov r0, r0
- 240  shl r8, r8, r15
- 241  sub r2, r0, r2
- 242  and r2, r2, r12
- 243  xor r8, r8, r2
- 244  jmp cell_cd
- 245  sleep 9
- 246  sleep 2
- 247  pget r3
- 248  shr r3, r3, r15
- 249  and r3, r3, r15
- 250  xor r2, r3, r15
- 251  and r2, r2, r4
- 252  and r2, r2, r6
- 253  or r11, r11, r2
- 254  ret 
+ 209  jmp crc_delim, nz
+ 210  mov r4, r10
+ 211  xor r4, r4, r15
+ 212  sleep 13
+ 213  call cell
+ 214  mov r4, r15
+ 215  sleep 18
+ 216  call cell
+ 217  jmp ack_slot
+ 218  mov r4, r15
+ 219  sleep 14
+ 220  call cell
+ 221  mov r4, r15
+ 222  sleep 18
+ 223  call cell
+ 224  mov r13, r3
+ 225  mov r4, r15
+ 226  sleep 17
+ 227  call cell
+ 228  mov r4, r15
+ 229  sleep 18
+ 230  ldi r7, 0x000A
+ 231  call cell
+ 232  sleep 18
+ 233  djnz r7, eof_loop
+ 234  push r13
+ 235  evt 0
+ 236  jmp cmd_loop
+ 237  pset 0x01
+ 238  ldi r4, 0xFFA0
+ 239  push r4
+ 240  evt 0
+ 241  jmp cmd_loop
+ 242  ldi r2, 0x0008
+ 243  shl r4, r4, r15
+ 244  djnz r2, al8_loop
+ 245  ret 
+ 246  msr r4, VALUE
+ 247  cmp r9, r14
+ 248  jmp sb_main, nz
+ 249  msr r5, MASK
+ 250  mov r4, r10
+ 251  xor r4, r4, r15
+ 252  xor r5, r5, r5
+ 253  mov r0, r0
+ 254  call cell
+ 255  mrs r5, MASK
+ 256  mrs r4, VALUE
+ 257  sleep 16
+ 258  jmp sb_cell
+ 259  sleep 4
+ 260  call cell
+ 261  ret 
+ 262  psetr r4
+ 263  cmp r4, r10
+ 264  jmp cell_same, z
+ 265  mov r9, r15
+ 266  mov r10, r4
+ 267  jmp cell_rd
+ 268  add r9, r9, r15
+ 269  sleep 1
+ 270  cmp r5, r0
+ 271  jmp cell_nc, z
+ 272  mov r2, r8
+ 273  shl r2, r2, r15
+ 274  jmp cell_fb1, c
+ 275  mov r2, r4
+ 276  jmp cell_fbd
+ 277  xor r2, r4, r15
+ 278  mov r0, r0
+ 279  shl r8, r8, r15
+ 280  sub r2, r0, r2
+ 281  and r2, r2, r12
+ 282  xor r8, r8, r2
+ 283  jmp cell_cd
+ 284  sleep 9
+ 285  sleep 2
+ 286  pget r3
+ 287  shr r3, r3, r15
+ 288  and r3, r3, r15
+ 289  xor r2, r3, r15
+ 290  and r2, r2, r4
+ 291  and r2, r2, r6
+ 292  or r11, r11, r2
+ 293  ret 
