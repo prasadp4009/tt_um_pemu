@@ -388,7 +388,16 @@ special_registers:
         reset: "0x0000", desc: "Observer control. Bit [0] OBS_EN: trace writes enabled -- set LAST after config (configure-then-arm); cleared by any TRIG_MODE write. Bit [1] OBS_ARM: semantics TBD (see open_tbd T4). Bit [2] OBS_CLR: W1C self-clearing strobe; resets OBS_PTR to 0 and auto-clears TRACE_WM (does NOT clear TRACE_FULL sticky -- that is STATUS W1C). OBS_CLR|OBS_EN may be set in one write = clear-then-enable. Bits [15:3] reserved." }
     - { addr: 0x13, name: EVTFLAG, width: 16, access: "RO",
         reset: "0x0000", desc: "16 host event flags; PE raises via EVT imm4. HOST clears via host port. MSR writes to 0x13 are IGNORED (firmware cannot clear; clearing is host-owned per v0.1 semantics)." }
-    - { addr: "0x14-0x3F", name: "(unallocated)", width: 16, access: "-",
+    # DRAM window -- ADDENDUM 2026-12-21 (dev/data-ram), not part of the
+    # frozen v0.2 map; see docs/isa_dram_addendum.md. Recorded here so the
+    # assembler/simulator derive the names from the single source.
+    - { addr: 0x14, name: DRAM_ADDR, width: 16, access: "RW",
+        reset: "0x0000", desc: "Data RAM window address: 10-bit HALFWORD address [9:0] into the 512x32 DRAM (1024 halfwords); upper bits ignored on write, read as zero. MSR presents the new address to the macro in the base cycle, so MRS DRAM_DATA in the next instruction reads mem[addr]. Wraps modulo 1024 under AUTO_INC." }
+    - { addr: 0x15, name: DRAM_DATA, width: 16, access: "RW",
+        reset: "-", desc: "Data RAM window data: 16-bit halfword at DRAM_ADDR. MSR writes (commits end of base cycle, macro write-through); MRS reads. With DRAM_CTL.AUTO_INC, each MRS/MSR DRAM_DATA post-increments DRAM_ADDR and back-to-back accesses stream 1 halfword/cycle. Hazard: MRS DRAM_DATA immediately after an AUTO_INC MSR DRAM_DATA write reads stale data -- insert one bubble instruction (or delay field) on write->read turnaround." }
+    - { addr: 0x16, name: DRAM_CTL, width: 16, access: "RW",
+        reset: "0x0000", desc: "Data RAM control. Bit [0] AUTO_INC: post-increment DRAM_ADDR on each MRS/MSR DRAM_DATA access. Bits [15:1] reserved, read as zero. Window registers reset on rst_n/prog_mode; DRAM contents are NOT reset (undefined at power-on, preserved across HLT/GO)." }
+    - { addr: "0x17-0x3F", name: "(unallocated)", width: 16, access: "-",
         reset: "-", desc: "Unallocated sreg addresses. MRS reads as zero; MSR writes ignored (whether an access sets CONFIG_ERR is TBD -- see open_tbd T5)." }
 
 # STATUS (sreg 0x00) full bit layout. W1C = write-1-to-clear via MSR.

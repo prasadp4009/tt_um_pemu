@@ -315,11 +315,9 @@ def main():
     ap.add_argument("--yaml", default=None)
     args = ap.parse_args()
     import os
-    yaml_path = args.yaml or os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))), "..", "isa_v0.2.yaml")
-    # tools/ is firmware/tools -> ../../isa_v0.2.yaml
+    # tools/ is firmware/tools -> ../../docs/isa_v0.2.yaml
     yaml_path = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                              "..", "..", "isa_v0.2.yaml"))
+                                              "..", "..", "docs", "isa_v0.2.yaml"))
     if args.yaml:
         yaml_path = args.yaml
     isa = load_isa(yaml_path)

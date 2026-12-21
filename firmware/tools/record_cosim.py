@@ -74,10 +74,11 @@ pre-commit state during the ticks (matching the RTL: pc advances on the
 base edge for normal insns; WAIT holds pc until the exit edge, which the
 testbench special-cases via wait_exit_rd).
 """
+import os
 import struct
 import sys
 
-TOOLS = "/home/hatch/workspace/janestreet-pemu/firmware/tools"
+TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
 from sim import Sim
 
@@ -167,6 +168,7 @@ SCENARIOS = {
     "uart":    [0x0001, 2, 0x41, 0x42, 0x00FF],
     "i2c":     [0x0001, 0xA2, 0, 0x00FF],
     "onewire": [0x0002, 0xA5, 0x00FF],
+    "dram":    [0x00FF],
 }
 
 

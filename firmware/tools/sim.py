@@ -28,7 +28,7 @@ import sys, os
 import yaml
 
 YAML_PATH = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                          "..", "..", "isa_v0.2.yaml"))
+                                          "..", "..", "docs", "isa_v0.2.yaml"))
 
 TSEL_TIMEOUT = {0: 256, 1: 4096, 2: 65536, 3: 1048576}
 PRESCALER_DIV = {0: 1, 1: 16, 2: 256, 3: 4096}
@@ -107,6 +107,15 @@ class Sim:
         self._prev_sync0 = 0x00
         self._cts_hi = 0
         self._cts_pins = 0
+        # data RAM window (addendum 2026-12-21): contents preserved across
+        # reset (window regs reset, SRAM does not); sim inits contents to 0
+        # (hardware power-on contents are undefined).
+        if not hasattr(self, "dram_mem"):
+            self.dram_mem = [0] * 512
+        self.dram_addr = 0
+        self.dram_autoinc = 0
+        self.dram_dout = self.dram_mem[0]
+        self._dram_pending = None  # (present_half_addr, write (addr,val)|None)
 
     def warn(self, msg):
         self.warnings.append((self.cycle, msg))
@@ -271,6 +280,13 @@ class Sim:
             return v  # bit2 strobe is self-clearing, reads 0
         if addr == 0x13:
             return self.evtflag
+        if addr == 0x14:  # DRAM_ADDR
+            return self.dram_addr
+        if addr == 0x15:  # DRAM_DATA: half of registered macro DOUT
+            return (self.dram_dout >> 16) & 0xFFFF if self.dram_addr & 1 \
+                else self.dram_dout & 0xFFFF
+        if addr == 0x16:  # DRAM_CTL
+            return self.dram_autoinc
         return 0  # unallocated: read-as-zero (T5 default)
 
     def sreg_write(self, addr, val):
@@ -315,6 +331,16 @@ class Sim:
             if val & 2:
                 self.obs_arm = True  # T4: semantics open; plain bit in sim
             return
+        if addr == 0x14:  # DRAM_ADDR (presentation handled in step hook)
+            self.dram_addr = val & 0x3FF
+            return
+        if addr == 0x15:  # DRAM_DATA write (mem merge in step hook)
+            if self.dram_autoinc:
+                self.dram_addr = (self.dram_addr + 1) & 0x3FF
+            return
+        if addr == 0x16:  # DRAM_CTL
+            self.dram_autoinc = val & 1
+            return
         # RO / unallocated: writes ignored (T5 default)
 
     # ------------------------------------------------------------------
@@ -358,6 +384,22 @@ class Sim:
 
         R = self.regs
         cycles = 1 + dly
+
+        # ---- DRAM base-cycle presentation (addendum 2026-12-21) ----
+        # Mirror the RTL combinational presentation: MSR DRAM_ADDR presents
+        # the new address; MRS DRAM_DATA+AUTO_INC presents addr+1 (stream
+        # prefetch); MSR DRAM_DATA presents the write address (write-through);
+        # anything else presents the current window address (refresh).
+        # Applied at the first tick (end of base cycle) via _tick_delay.
+        if name == "MSR" and F["sreg"] == 0x14:
+            self._dram_pending = (R[F["rs"]] & 0x3FF, None)
+        elif name == "MSR" and F["sreg"] == 0x15:
+            self._dram_pending = (self.dram_addr,
+                                  (self.dram_addr, R[F["rs"]] & 0xFFFF))
+        elif name == "MRS" and F["sreg"] == 0x15 and self.dram_autoinc:
+            self._dram_pending = ((self.dram_addr + 1) & 0x3FF, None)
+        else:
+            self._dram_pending = (self.dram_addr, None)
 
         # ---- execute (effects commit at end of base cycle) ----
         if name == "PSET":
@@ -435,6 +477,8 @@ class Sim:
                 self.sticky |= (1 << ST_RX_UNDERRUN)
         elif name == "MRS":
             R[F["rd"]] = self.sreg_read(F["sreg"])
+            if F["sreg"] == 0x15 and self.dram_autoinc:
+                self.dram_addr = (self.dram_addr + 1) & 0x3FF
         elif name == "MSR":
             self.sreg_write(F["sreg"], R[F["rs"]])
         elif name == "ADD/SUB":
@@ -529,6 +573,25 @@ class Sim:
 
     def _tick_delay(self):
         # one core cycle with no new instruction effects: pins/sync/ts/observer advance
+        # DRAM macro edge: apply the base-cycle presentation on the first
+        # tick of an instruction; refresh mem[dram_addr] on every other tick
+        # (delay/WAIT/SLEEP cycles present the current window address).
+        if self._dram_pending is not None:
+            present, write = self._dram_pending
+            self._dram_pending = None
+            if write is not None:
+                waddr, wval = write
+                word = self.dram_mem[waddr >> 1]
+                if waddr & 1:
+                    word = (word & 0x0000FFFF) | (wval << 16)
+                else:
+                    word = (word & 0xFFFF0000) | wval
+                self.dram_mem[waddr >> 1] = word
+                self.dram_dout = word  # write-through
+            else:
+                self.dram_dout = self.dram_mem[present >> 1]
+        else:
+            self.dram_dout = self.dram_mem[self.dram_addr >> 1]
         self.end_of_cycle()
 
     def _cond(self, cond4):
