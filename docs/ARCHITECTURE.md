@@ -902,3 +902,34 @@ tarang/
 *End of phase-1 architecture proposal. Next step if approved: ISA v0.2
 (detail the operand encodings, WAIT/CAP config layouts, host-port frame
 spec) and the R1 SRAM trial hardening — in that order.*
+
+---
+
+## Addendum 2026-12-21 — 8×4 tiles and the data RAM (branch `dev/data-ram`)
+
+*The proposal above is the phase-1 record and is not rewritten. This
+addendum records what changed after it.*
+
+Jane Street confirmed (Nov 2026) that the March 2027 shuttle slot is
+**8×4 tiles**; the design moved from 6×4 to 8×4 (`dev/8x4`, proven:
+bench/formal/co-sim/FPGA green, GDS run 50860563634 clean, die
+1724.16×710.64 µm at ~31% instance utilization). The exploration of
+what to do with the extra area is `docs/8X4_ARCHITECTURE_EXPLORATION.md`;
+its ranked first item, a **data RAM**, is implemented on
+`dev/data-ram`:
+
+- Third SRAM macro `u_dram` (`RM_IHPSG13_1P_512x32_c2_bm_bist`, 2 KiB)
+  placed in the empty die area right of the trace SRAM at
+  (1295.96, 3.78) FS, same orientation/power rules as `u_imem`.
+- PE-only access through an MRS/MSR sreg window
+  (`DRAM_ADDR`/`DRAM_DATA`/`DRAM_CTL`, 0x14–0x16): 16-bit halfwords,
+  optional auto-increment, 1 halfword/cycle streams, no stalls, one
+  documented write→read turnaround bubble. Normative semantics:
+  `docs/isa_dram_addendum.md`.
+- Purpose: payload buffering for CAN (today DLC ≤ 2 for lack of a frame
+  buffer) and a future USB device stack — those datapath changes are
+  Stage 2, a separate decision. Proof firmware
+  (`firmware/dram/dram.asm`) exercises the window the way they will.
+- Verification: bench Part 13, five formal proofs
+  (`test/formal/gen_dram.py`), cycle-exact co-sim case, FPGA proof on
+  Zybo, branch CI hardening vs the 8×4 baseline.

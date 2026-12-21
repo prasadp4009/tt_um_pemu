@@ -382,3 +382,11 @@ merged into main (formerly branch `dev/imem-512`): IMEM depth is now 512
 words and JMP/CALL/DJNZ targets are fully 9-bit. Readers who need the
 current target/IMEM rules should read the v0.3 note alongside §3; all
 other v0.2 semantics are unchanged.
+
+**Data RAM window (added 2026-12-21, branch `dev/data-ram`).** Three
+previously unallocated sregs are assigned — `DRAM_ADDR` 0x14,
+`DRAM_DATA` 0x15, `DRAM_CTL` 0x16 — giving the PE a 16-bit halfword
+window onto a 512×32 data RAM with optional auto-increment streaming.
+No new opcode; the 1+d timing contract is unchanged. Normative
+semantics (including the one-cycle write→read turnaround bubble) are in
+`docs/isa_dram_addendum.md`. Unallocated sregs are now 0x17–0x3F.
