@@ -13,6 +13,11 @@
 //         reserved cond, illegal opcodes, AND-fn=11, full MRS/MSR sreg map,
 //         PUSH-full/PULL-empty stickies + W1C clear, observer-status inputs,
 //         CAP, PMASK gating, ena freeze, halt_req boundary.
+// Part 13: data RAM window (DRAM_ADDR 0x14 / DRAM_DATA 0x15 /
+//         DRAM_CTL 0x16, docs/isa_dram_addendum.md): store/load,
+//         read-after-write, auto-inc streams, wrap, boundaries,
+//         delay-field behavior, documented write->read hazard,
+//         pin-timing interleave, reset/contents preservation.
 // Part 3: fixed-bug regressions:
 //         (1) prefetch used pc_plus1 in ST_DELAY/ST_SLEEP (commit 6352084),
 //         (2) SUB/CMP carry inverted, ISA C=1 iff a>=b (commit 942a318),
@@ -48,6 +53,12 @@ module tb_pe;
     wire [7:0]  imem_men, imem_wen, imem_ren;
     wire [31:0] imem_din, imem_bm;
     wire [31:0] imem_dout;
+
+    // DRAM macro
+    wire [8:0]  dram_addr;
+    wire        dram_men, dram_wen, dram_ren;
+    wire [31:0] dram_din, dram_bm;
+    wire [31:0] dram_dout;
 
     // pins
     reg  [7:0] pins_in = 8'h3C;
@@ -98,6 +109,9 @@ module tb_pe;
         .imem_addr(imem_addr), .imem_men(imem_men), .imem_wen(imem_wen),
         .imem_ren(imem_ren), .imem_din(imem_din), .imem_bm(imem_bm),
         .imem_dout(imem_dout),
+        .dram_addr(dram_addr), .dram_men(dram_men), .dram_wen(dram_wen),
+        .dram_ren(dram_ren), .dram_din(dram_din), .dram_bm(dram_bm),
+        .dram_dout(dram_dout),
         .pins_in(pins_in), .pins_out(pins_out), .pins_oe(pins_oe),
         .pins_sync(pins_sync), .pmode_out(pmode_out),
         .tx_data(tx_data), .tx_push(tx_push), .tx_full(tx_full),
@@ -124,6 +138,30 @@ module tb_pe;
         .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0), .A_BIST_ADDR(9'd0),
         .A_BIST_DIN(32'd0), .A_BIST_BM(32'd0)
     );
+
+    RM_IHPSG13_1P_512x32_c2_bm_bist u_dram (
+        .A_CLK(clk), .A_MEN(dram_men), .A_WEN(dram_wen),
+        .A_REN(dram_ren), .A_ADDR(dram_addr), .A_DIN(dram_din),
+        .A_DLY(1'b1), .A_DOUT(dram_dout), .A_BM(dram_bm),
+        .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0),
+        .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0), .A_BIST_ADDR(9'd0),
+        .A_BIST_DIN(32'd0), .A_BIST_BM(32'd0)
+    );
+
+    // pin-transition cycle monitor (Part 13 pin-timing interleave)
+    integer pin_cyc [0:7];
+    reg [7:0] pin_val [0:7];
+    integer pin_n = 0;
+    reg [7:0] pins_out_d = 8'h00;
+    always @(posedge clk) begin
+        #1;
+        if (pins_out !== pins_out_d && pin_n < 8) begin
+            pin_cyc[pin_n] = cycles;
+            pin_val[pin_n] = pins_out;
+            pin_n = pin_n + 1;
+        end
+        pins_out_d = pins_out;
+    end
 
     // capture TX pushes and events
     reg [15:0] tx_seen [0:15];
@@ -1296,6 +1334,212 @@ module tb_pe;
         check(dut.regs[1] === 16'd0, "upper: DJNZ counter exhausted");
         check(dut.regs[4] === 16'h00AA, "upper: fall-through to 320");
         check(dut.pc === 9'd321, "upper: halt pc=321 (9-bit)");
+
+
+        // ============ Part 13: data RAM window ============
+        $display("  info: Part 13: data RAM window");
+        // sregs: DRAM_ADDR=0x14, DRAM_DATA=0x15, DRAM_CTL=0x16
+        // ---- 13a: basic store/load, no auto-inc, read-after-write ----
+        prog[0]  = i_ldi(4'd1, 16'h0010);
+        prog[1]  = i_msr(4'd1, 6'h14, 5'd0);       // addr = 0x010
+        prog[2]  = i_ldi(4'd2, 16'hBEEF);
+        prog[3]  = i_msr(4'd2, 6'h15, 5'd0);       // mem[0x010] = BEEF
+        prog[4]  = i_mrs(4'd3, 6'h15, 5'd0);       // read-after-write (write-through)
+        prog[5]  = i_ldi(4'd1, 16'h0011);
+        prog[6]  = i_msr(4'd1, 6'h14, 5'd0);       // addr = 0x011 (odd half)
+        prog[7]  = i_ldi(4'd2, 16'h1234);
+        prog[8]  = i_msr(4'd2, 6'h15, 5'd0);       // mem[0x011] = 1234
+        prog[9]  = i_mrs(4'd4, 6'h15, 5'd0);
+        prog[10] = i_ldi(4'd1, 16'h0010);
+        prog[11] = i_msr(4'd1, 6'h14, 5'd0);
+        prog[12] = i_mrs(4'd5, 6'h15, 5'd0);       // neighbor half untouched
+        prog[13] = i_mrs(4'd6, 6'h14, 5'd0);       // addr readback
+        prog[14] = i_mrs(4'd7, 6'h16, 5'd0);       // ctl reset = 0
+        prog[15] = i_hlt();
+        load_prog(16); go(); wait_halt(2000);
+        check(dut.regs[3] === 16'hBEEF, "dram: read-after-write same addr (write-through)");
+        check(dut.regs[4] === 16'h1234, "dram: odd-half store/load");
+        check(dut.regs[5] === 16'hBEEF, "dram: neighbor halfword untouched by odd write");
+        check(dut.regs[6] === 16'h0010, "dram: DRAM_ADDR readback");
+        check(dut.regs[7] === 16'h0000, "dram: DRAM_CTL reset AUTO_INC=0");
+
+        // ---- 13b: auto-inc store stream + load stream (1/cycle) ----
+        prog[0]  = i_ldi(4'd1, 16'h0001);
+        prog[1]  = i_msr(4'd1, 6'h16, 5'd0);       // AUTO_INC=1
+        prog[2]  = i_ldi(4'd1, 16'h0020);
+        prog[3]  = i_msr(4'd1, 6'h14, 5'd0);       // addr=0x020
+        prog[4]  = i_ldi(4'd2, 16'hA001);
+        prog[5]  = i_msr(4'd2, 6'h15, 5'd0);
+        prog[6]  = i_ldi(4'd2, 16'hA002);
+        prog[7]  = i_msr(4'd2, 6'h15, 5'd0);
+        prog[8]  = i_ldi(4'd2, 16'hA003);
+        prog[9]  = i_msr(4'd2, 6'h15, 5'd0);
+        prog[10] = i_ldi(4'd2, 16'hA004);
+        prog[11] = i_msr(4'd2, 6'h15, 5'd0);       // addr now 0x024
+        prog[12] = i_mrs(4'd3, 6'h14, 5'd0);
+        prog[13] = i_ldi(4'd1, 16'h0020);
+        prog[14] = i_msr(4'd1, 6'h14, 5'd0);       // rewind (also turnaround bubble)
+        prog[15] = i_mrs(4'd4, 6'h15, 5'd0);
+        prog[16] = i_mrs(4'd5, 6'h15, 5'd0);
+        prog[17] = i_mrs(4'd6, 6'h15, 5'd0);
+        prog[18] = i_mrs(4'd7, 6'h15, 5'd0);
+        prog[19] = i_mrs(4'd8, 6'h14, 5'd0);
+        prog[20] = i_hlt();
+        load_prog(21); go(); wait_halt(2000);
+        check(dut.regs[3] === 16'h0024, "dram: auto-inc store stream addr advance");
+        check(dut.regs[4] === 16'hA001 && dut.regs[5] === 16'hA002 &&
+              dut.regs[6] === 16'hA003 && dut.regs[7] === 16'hA004,
+              "dram: auto-inc load stream values in order");
+        check(dut.regs[8] === 16'h0024, "dram: auto-inc load stream addr advance");
+
+        // ---- 13c: wrap at 1024 halfwords ----
+        prog[0]  = i_ldi(4'd1, 16'h0001);
+        prog[1]  = i_msr(4'd1, 6'h16, 5'd0);
+        prog[2]  = i_ldi(4'd1, 16'h03FE);
+        prog[3]  = i_msr(4'd1, 6'h14, 5'd0);
+        prog[4]  = i_ldi(4'd2, 16'hC001);
+        prog[5]  = i_msr(4'd2, 6'h15, 5'd0);       // 0x3FE
+        prog[6]  = i_ldi(4'd2, 16'hC002);
+        prog[7]  = i_msr(4'd2, 6'h15, 5'd0);       // 0x3FF
+        prog[8]  = i_ldi(4'd2, 16'hC003);
+        prog[9]  = i_msr(4'd2, 6'h15, 5'd0);       // 0x000 (wrap)
+        prog[10] = i_ldi(4'd2, 16'hC004);
+        prog[11] = i_msr(4'd2, 6'h15, 5'd0);       // 0x001
+        prog[12] = i_mrs(4'd3, 6'h14, 5'd0);       // addr = 0x002
+        prog[13] = i_ldi(4'd1, 16'h03FE);
+        prog[14] = i_msr(4'd1, 6'h14, 5'd0);
+        prog[15] = i_mrs(4'd4, 6'h15, 5'd0);
+        prog[16] = i_mrs(4'd5, 6'h15, 5'd0);
+        prog[17] = i_mrs(4'd6, 6'h15, 5'd0);
+        prog[18] = i_mrs(4'd7, 6'h15, 5'd0);
+        prog[19] = i_hlt();
+        load_prog(20); go(); wait_halt(2000);
+        check(dut.regs[3] === 16'h0002, "dram: addr wraps 0x3FF -> 0x000");
+        check(dut.regs[4] === 16'hC001 && dut.regs[5] === 16'hC002 &&
+              dut.regs[6] === 16'hC003 && dut.regs[7] === 16'hC004,
+              "dram: wrap stream readback across boundary");
+
+        // ---- 13d: boundaries + address masking + CTL reserved bits ----
+        prog[0]  = i_ldi(4'd1, 16'hFFFF);
+        prog[1]  = i_msr(4'd1, 6'h14, 5'd0);       // upper bits ignored
+        prog[2]  = i_mrs(4'd3, 6'h14, 5'd0);       // = 0x03FF
+        prog[3]  = i_ldi(4'd2, 16'hD00D);
+        prog[4]  = i_msr(4'd2, 6'h15, 5'd0);       // mem[0x3FF] (no auto-inc: ctl reset)
+        prog[5]  = i_mrs(4'd4, 6'h15, 5'd0);
+        prog[6]  = i_ldi(4'd1, 16'h0000);
+        prog[7]  = i_msr(4'd1, 6'h14, 5'd0);
+        prog[8]  = i_ldi(4'd2, 16'h0B0B);
+        prog[9]  = i_msr(4'd2, 6'h15, 5'd0);       // mem[0]
+        prog[10] = i_mrs(4'd5, 6'h15, 5'd0);
+        prog[11] = i_ldi(4'd1, 16'hFFFE);
+        prog[12] = i_msr(4'd1, 6'h16, 5'd0);       // reserved bits ignored
+        prog[13] = i_mrs(4'd6, 6'h16, 5'd0);       // = 0
+        prog[14] = i_ldi(4'd1, 16'hFFFF);
+        prog[15] = i_msr(4'd1, 6'h16, 5'd0);
+        prog[16] = i_mrs(4'd7, 6'h16, 5'd0);       // = 1
+        prog[17] = i_hlt();
+        load_prog(18); go(); wait_halt(2000);
+        check(dut.regs[3] === 16'h03FF, "dram: DRAM_ADDR write masks to [9:0]");
+        check(dut.regs[4] === 16'hD00D, "dram: top halfword 0x3FF store/load");
+        check(dut.regs[5] === 16'h0B0B, "dram: halfword 0 store/load");
+        check(dut.regs[6] === 16'h0000, "dram: DRAM_CTL reserved bits ignored (0)");
+        check(dut.regs[7] === 16'h0001, "dram: DRAM_CTL reserved bits read zero");
+
+        // ---- 13e: delay field: write once, stream with delays, delay bubble ----
+        prog[0]  = i_ldi(4'd1, 16'h0001);
+        prog[1]  = i_msr(4'd1, 6'h16, 5'd0);       // AUTO_INC=1
+        prog[2]  = i_ldi(4'd1, 16'h0040);
+        prog[3]  = i_msr(4'd1, 6'h14, 5'd0);
+        prog[4]  = i_ldi(4'd2, 16'hE001);
+        prog[5]  = i_msr(4'd2, 6'h15, 5'd3);       // write 0x040 once, d=3; addr->0x041
+        prog[6]  = i_ldi(4'd2, 16'hE002);
+        prog[7]  = i_msr(4'd2, 6'h15, 5'd1);       // write 0x041, d=1 (bubble); addr->0x042
+        prog[8]  = i_ldi(4'd2, 16'hE003);
+        prog[9]  = i_msr(4'd2, 6'h15, 5'd0);       // write 0x042; addr->0x043
+        prog[10] = i_ldi(4'd1, 16'h0040);
+        prog[11] = i_msr(4'd1, 6'h14, 5'd0);
+        prog[12] = i_mrs(4'd4, 6'h15, 5'd2);       // E001, d=2, addr->0x041
+        prog[13] = i_mrs(4'd5, 6'h15, 5'd0);       // E002
+        prog[14] = i_mrs(4'd6, 6'h15, 5'd0);       // E003
+        prog[15] = i_mrs(4'd7, 6'h15, 5'd0);       // mem[0x043]: never written here
+        prog[16] = i_hlt();
+        // pre-seed mem[0x043] via hierarchical poke to prove delay writes once:
+        // (0x041/0x042 would be clobbered if d=3 rewrote with auto-inc)
+        load_prog(17);
+        u_dram.memory[16'h21] = 32'h5A5AE002;      // word 0x21: hi=5A5A lo=E002 pre-seed
+        go(); wait_halt(2000);
+        check(dut.regs[4] === 16'hE001, "dram: MSR DATA d=3 wrote base cycle value");
+        check(dut.regs[5] === 16'hE002, "dram: delay cycles do not rewrite (0x041 intact)");
+        check(dut.regs[6] === 16'hE003, "dram: stream after delayed writes");
+        check(dut.regs[7] === 16'h5A5A, "dram: unwritten neighbor halfword preserved");
+
+        // ---- 13f: documented hazard: MRS right after AUTO_INC write ----
+        prog[0]  = i_ldi(4'd1, 16'h0001);
+        prog[1]  = i_msr(4'd1, 6'h16, 5'd0);
+        prog[2]  = i_ldi(4'd1, 16'h0050);
+        prog[3]  = i_msr(4'd1, 6'h14, 5'd0);
+        prog[4]  = i_ldi(4'd2, 16'hF001);
+        prog[5]  = i_msr(4'd2, 6'h15, 5'd0);       // mem[0x050]=F001, addr->0x051
+        prog[6]  = i_ldi(4'd2, 16'hF002);
+        prog[7]  = i_msr(4'd2, 6'h15, 5'd0);       // mem[0x051]=F002, addr->0x052
+        prog[8]  = i_mrs(4'd4, 6'h15, 5'd0);       // HAZARD: stale DOUT (word 0x28 post-write)
+        prog[9]  = i_mrs(4'd5, 6'h15, 5'd0);       // addr 0x053 now; DOUT refreshed
+        prog[10] = i_ldi(4'd1, 16'h0052);
+        prog[11] = i_msr(4'd1, 6'h14, 5'd0);       // resync
+        prog[12] = i_mrs(4'd6, 6'h15, 5'd0);       // mem[0x052] true value
+        prog[13] = i_hlt();
+        load_prog(14);
+        u_dram.memory[16'h29] = 32'h11112222;      // word 0x29 (halfwords 0x52/0x53)
+        go(); wait_halt(2000);
+        // stale DOUT = written word 0x28 {F002,F001}; addr 0x52 half=0 -> F001
+        check(dut.regs[4] === 16'hF001,
+              "dram: hazard value is stale written word half (documented)");
+        check(dut.regs[5] === 16'h1111,
+              "dram: one bubble instruction restores true read (0x053)");
+        check(dut.regs[6] === 16'h2222,
+              "dram: MSR DRAM_ADDR resync reads true mem[0x052]");
+
+        // ---- 13g: pin timing interleaved with DRAM ops (no hidden cycles) ----
+        prog[0]  = i_pdir(8'hFF, 5'd0);
+        prog[1]  = i_pmask(8'hFF, 5'd0);
+        prog[2]  = i_ldi(4'd1, 16'h0001);
+        prog[3]  = i_msr(4'd1, 6'h16, 5'd0);       // AUTO_INC=1
+        prog[4]  = i_ldi(4'd1, 16'h0060);
+        prog[5]  = i_msr(4'd1, 6'h14, 5'd0);
+        prog[6]  = i_ldi(4'd2, 16'h600D);
+        prog[7]  = i_pset(8'h01, 5'd4);            // pin0=1, hold 5 cycles total
+        prog[8]  = i_msr(4'd2, 6'h15, 5'd0);       // DRAM write between pin ops
+        prog[9]  = i_pset(8'h00, 5'd0);            // pin0=0
+        prog[10] = i_mrs(4'd3, 6'h15, 5'd0);       // hazard read (stale), timing only
+        prog[11] = i_pset(8'h02, 5'd0);            // pin1=1
+        prog[12] = i_hlt();
+        pin_n = 0; pins_out_d = pins_out;
+        load_prog(13); go(); wait_halt(2000);
+        check(pin_n >= 3, "dram/pin: three pin transitions observed");
+        check(pin_val[0] === 8'h01 && pin_val[1] === 8'h00 && pin_val[2] === 8'h02,
+              "dram/pin: pin values in order");
+        check(pin_cyc[1] - pin_cyc[0] === 6,
+              "dram/pin: PSET d=4 + MSR DATA = 6 cycles to next PSET");
+        check(pin_cyc[2] - pin_cyc[1] === 2,
+              "dram/pin: PSET + MRS DATA = 2 cycles to next PSET");
+
+        // ---- 13h: contents preserved across prog_mode; window regs reset ----
+        prog[0]  = i_ldi(4'd1, 16'h0070);
+        prog[1]  = i_msr(4'd1, 6'h14, 5'd0);
+        prog[2]  = i_ldi(4'd2, 16'hCAFE);
+        prog[3]  = i_msr(4'd2, 6'h15, 5'd0);
+        prog[4]  = i_hlt();
+        load_prog(5); go(); wait_halt(2000);
+        prog[0]  = i_mrs(4'd3, 6'h14, 5'd0);       // addr reset by prog_mode
+        prog[1]  = i_mrs(4'd4, 6'h16, 5'd0);       // ctl reset by prog_mode
+        prog[2]  = i_ldi(4'd1, 16'h0070);
+        prog[3]  = i_msr(4'd1, 6'h14, 5'd0);
+        prog[4]  = i_mrs(4'd5, 6'h15, 5'd0);       // contents preserved
+        prog[5]  = i_hlt();
+        load_prog(6); go(); wait_halt(2000);
+        check(dut.regs[3] === 16'h0000, "dram: DRAM_ADDR reset across prog_mode/GO");
+        check(dut.regs[4] === 16'h0000, "dram: DRAM_CTL reset across prog_mode/GO");
+        check(dut.regs[5] === 16'hCAFE, "dram: contents preserved across prog_mode/GO");
 
         // ================= finish =================
         if (fail) $display("RESULT: FAIL (%0d checks)", nchecks);

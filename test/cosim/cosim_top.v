@@ -1,7 +1,7 @@
 /*
  * cosim_top.v -- Co-simulation DUT wrapper (NOT for synthesis).
  *
- * Instantiates tt_um_pemu_pe + tt_um_pemu_observer + the two IHP SRAM
+ * Instantiates tt_um_pemu_pe + tt_um_pemu_observer + the three IHP SRAM
  * functional models, wired exactly as in src/tt_um_pemu.v, but WITHOUT the
  * host block. The testbench owns the FIFOs (Python/Verilog model) and the
  * program port is tied idle; IMEM is preloaded hierarchically by the TB.
@@ -37,6 +37,12 @@ module cosim_top (
     wire [7:0]  imem_men, imem_wen, imem_ren;
     wire [31:0] imem_din, imem_dout;
     wire [31:0] imem_bm;
+
+    // PE <-> DRAM macro
+    wire [8:0]  dram_addr;
+    wire        dram_men, dram_wen, dram_ren;
+    wire [31:0] dram_din, dram_dout;
+    wire [31:0] dram_bm;
 
     // PE <-> observer
     wire [31:0] pe_cycles;
@@ -88,6 +94,13 @@ module cosim_top (
         .imem_din      (imem_din),
         .imem_dout     (imem_dout),
         .imem_bm       (imem_bm),
+        .dram_addr     (dram_addr),
+        .dram_men      (dram_men),
+        .dram_ren      (dram_ren),
+        .dram_wen      (dram_wen),
+        .dram_din      (dram_din),
+        .dram_dout     (dram_dout),
+        .dram_bm       (dram_bm),
         .pins_out      (pins_out),
         .pins_oe       (pins_oe),
         .pins_in       (pins_in),
@@ -168,6 +181,26 @@ module cosim_top (
         .A_DIN      (imem_din),
         .A_DOUT     (imem_dout),
         .A_BM       (imem_bm),
+        .A_DLY      (1'b1),
+        .A_BIST_EN  (1'b0),
+        .A_BIST_CLK (1'b0),
+        .A_BIST_MEN (1'b0),
+        .A_BIST_WEN (1'b0),
+        .A_BIST_REN (1'b0),
+        .A_BIST_ADDR(9'b0),
+        .A_BIST_DIN (32'b0),
+        .A_BIST_BM  (32'b0)
+    );
+
+    RM_IHPSG13_1P_512x32_c2_bm_bist u_dram (
+        .A_CLK      (clk),
+        .A_MEN      (dram_men),
+        .A_WEN      (dram_wen),
+        .A_REN      (dram_ren),
+        .A_ADDR     (dram_addr),
+        .A_DIN      (dram_din),
+        .A_DOUT     (dram_dout),
+        .A_BM       (dram_bm),
         .A_DLY      (1'b1),
         .A_BIST_EN  (1'b0),
         .A_BIST_CLK (1'b0),
