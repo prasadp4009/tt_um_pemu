@@ -31,16 +31,21 @@ so a user or judge is never surprised. Full evidence and decision items:
   is a pending ISA-lead decision, not shipped behavior; chaining 4096-cycle
   waits (as the UART break rule does) is the supported way to wait longer.
 
-## CAN: maximum DLC is 2
+## CAN: full DLC 0–8 TX; receiver not implemented; no hardware peer yet
 
-- CAN 2.0A at 1 Mb/s (TX, ACK sampling, arbitration loss) is proven, but
-  frames carry at most 2 data bytes. The design has no data RAM and all 16
-  general-purpose registers are allocated during a frame, so there is
-  nowhere to hold a longer destuffed data stream mid-frame. A DLC > 2
+- CAN 2.0A at 1 Mb/s (TX, ACK sampling, arbitration loss) is proven over
+  the full DLC 0–8 range. The old DLC ≤ 2 cap (no data RAM; all 16 GPRs
+  allocated mid-frame) was lifted by the data-RAM addendum
+  (`docs/isa_dram_addendum.md`): payload bytes arrive via the host RX
+  FIFO, firmware packs them into data-RAM halfwords before SOF, and the
+  data field streams them back one halfword at a time inside the
+  inter-bit gap, so every bit cell stays exactly 50 cycles. A DLC > 8
   request has its argument words consumed and discarded and returns
-  0xFFFF. A longer-frame redesign (data RAM or an extra stream register)
-  is out of scope. The larger instruction memory does not lift this cap:
-  it is a register limit, not a word-count limit.
+  0xFFFF. Bounds that remain: **TX only** — there is no CAN receiver
+  (destuff / CRC-check / store / resync) in the shipped firmware; and
+  CAN has **not run on the Zybo** (no transceiver/peer in the harness;
+  undriven pins read 0 = permanently dominant bus), so evidence is
+  golden-model + RTL co-sim with an independent wire decoder.
 
 ## UART TX: a starved host blocks; it does not abort with 0xFFFD
 

@@ -1,15 +1,17 @@
 # ISA Addendum — Data RAM Window (DRAM_ADDR / DRAM_DATA / DRAM_CTL)
 
-*Status: implemented on branch `dev/data-ram` (2026-12-21), pending merge
-decision. This addendum is a pointer-form extension in the style of
-`docs/isa_v0.3_note.md`: the frozen ISA v0.2 text is not rewritten.*
+*Status: implemented and merged to `main` 2026-12-21 (tag
+`v1.1-proven-dram`). First Stage-2 consumer: CAN DLC 0-8 TX streaming
+(`firmware/can/can.asm`, branch `dev/can-dlc`). This addendum is a
+pointer-form extension in the style of `docs/isa_v0.3_note.md`: the
+frozen ISA v0.2 text is not rewritten.*
 
 ## Why
 
 The 8×4 tile allocation (Jane Street update, Nov 2026) left roughly a
 third of the die empty to the right of the trace SRAM. The ranked use of
 that area (`docs/8X4_ARCHITECTURE_EXPLORATION.md`, Option B) is a data
-RAM: the missing piece for payload protocols. CAN is today capped at
+RAM: the missing piece for payload protocols. CAN was capped at
 DLC ≤ 2 because there is nowhere to put a frame buffer; a USB device
 stack needs endpoint buffers. This addendum defines the PE-visible
 window onto a 512×32-bit (2 KiB) single-port SRAM macro

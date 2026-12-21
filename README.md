@@ -100,9 +100,11 @@ the deadline counts as satisfied (elapsed = timeout, no TIMEOUT sticky);
 ([docs/isa_v0.3_note.md](docs/isa_v0.3_note.md)) activates the one bit
 v0.2 explicitly reserved for this purpose: `target9[8]` in JMP/CALL/DJNZ
 is now a live address bit, the PC is 9 bits, and IMEM is 512 words deep.
-No opcode, format, or delay rule changed. The larger memory does **not**
-lift the CAN DLC ≤ 2 cap (a register limit, not a word-count limit —
-see Limitations).
+No opcode, format, or delay rule changed. The data-RAM addendum
+([docs/isa_dram_addendum.md](docs/isa_dram_addendum.md)) adds a
+512×32 data RAM behind three special registers (`DRAM_ADDR` 0x14,
+`DRAM_DATA` 0x15, `DRAM_CTL` 0x16) with no new opcode and no stalls;
+it lifts the old CAN DLC ≤ 2 cap (see Limitations for what remains).
 
 Full specification: [docs/ISA_v0.2.md](docs/ISA_v0.2.md) ·
 architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
@@ -197,7 +199,7 @@ on Zybo, VERIFY counts are SPI 71, UART 125, I²C 209, 1-Wire 132 words
 | JTAG | 169 words; wire-walked TAP, IDCODE **0x1BA00477** decoded from the wire, BYPASS 0xA5→0x4A | ✅ Proven |
 | SWD | 111 words; IDCODE **0x2BA01477**, correct parity, zero contention | ✅ Proven |
 | PS/2 | 216 words; both directions; corrupted-parity frame correctly flagged; open-drain invariant held | ✅ Proven |
-| CAN 2.0A @ 1 Mb/s | 255 words; TX + ACK sampling + arbitration loss; wire CRC 0x33ea recomputed | ✅ Proven, **DLC ≤ 2** (see Limitations) |
+| CAN 2.0A @ 1 Mb/s | 294 words; TX **DLC 0–8** (payload streamed from data RAM) + ACK sampling + arbitration loss; wire CRCs recomputed from the wire (DLC2 0x33ea, DLC8 0x52f3, DLC8 all-zero 0x3c60) | ✅ Proven (sim + co-sim), TX-only (see Limitations) |
 | USB low-speed TX | 243 words; SETUP + DATA0, CRC5/CRC16 residues exact per an independent decoder, EOP SE0 66 cycles | ✅ Proven |
 | USB low-speed RX | 63-word standalone loop decodes 7/7 packet types (golden model only) | ⚠️ Partial — loop proven, not integrated (see below) |
 | USB merged TX+RX | **299-word** single image on the 512 build; 301-word variant proves chunk-base load/verify on Zybo | ✅ Proven (sim + co-sim + Zybo) |
@@ -397,13 +399,21 @@ audit). After that audit, **no unhandled chip-functionality bug
 remains**; the functionality-affecting list is exactly: the slow-corner
 timing guidance above, the T17 decision item below, and these limits.
 
-- **CAN DLC ≤ 2.** CAN 2.0A TX + ACK + arbitration at 1 Mb/s is proven,
-  but frames carry at most 2 data bytes. The design has no data RAM and
-  all 16 GPRs are allocated mid-frame, so there is nowhere to hold a
-  longer destuffed stream. A DLC > 2 request has its argument words
-  consumed and discarded and returns 0xFFFF. IMEM-512 does not lift this
-  cap — it is a register limit, not a word-count limit. A redesign
-  (data RAM or an extra stream register) is out of scope.
+- **CAN is TX-only, and not yet run against a hardware peer.** CAN 2.0A
+  TX at 1 Mb/s now covers the full DLC 0–8 range: the host streams the
+  payload through the RX FIFO, firmware packs it into data RAM before
+  SOF, and the data field refills its shifter from data RAM inside the
+  inter-bit gap (every bit cell stays exactly 50 cycles). ACK sampling
+  and arbitration loss are proven as before; a DLC > 8 request has its
+  argument words consumed and discarded and returns 0xFFFF. What is
+  **not** implemented: a CAN receiver (destuff / CRC-check / store /
+  resync into data RAM) — that is separate firmware work. And CAN has
+  never run on the Zybo: the board harness has no transceiver or peer
+  node and ties undriven pins to 0 (permanently dominant bus), so the
+  evidence is golden-model + RTL co-sim with an independent wire
+  decoder, not hardware. The website simulator's CAN example still
+  embeds the old DLC ≤ 2 firmware (the JS simulator does not model
+  the data-RAM window yet).
 - **UART TX host starvation blocks.** If the host declares N data bytes
   but stops supplying them, the firmware waits in its receive-ready
   loop for the next word. It does not time out and does not push 0xFFFD
