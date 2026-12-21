@@ -1,0 +1,89 @@
+   0  pdir 0x01
+   1  pmask 0xFF
+   2  pset 0x01, d=4
+   3  pget r15
+   4  xor r0, r0, r0
+   5  xor r5, r5, r5
+   6  xor r6, r6, r6
+   7  xor r7, r7, r7
+   8  msr r15, DRAM_CTL
+   9  msr r0, DRAM_ADDR
+  10  ldi r2, 0x5A00
+  11  ldi r3, 0x0100
+  12  msr r2, DRAM_DATA
+  13  add r2, r2, r15
+  14  djnz r3, fill
+  15  pset 0x03, d=2
+  16  msr r0, DRAM_ADDR
+  17  ldi r3, 0x0100
+  18  mrs r4, DRAM_DATA
+  19  xor r5, r5, r4
+  20  add r6, r6, r4
+  21  djnz r3, sumlp
+  22  pset 0x05, d=2
+  23  msr r0, DRAM_ADDR
+  24  ldi r2, 0x5A00
+  25  ldi r3, 0x0100
+  26  mrs r4, DRAM_DATA
+  27  cmp r4, r2
+  28  jmp verok, z
+  29  add r7, r7, r15
+  30  add r2, r2, r15
+  31  djnz r3, verlp
+  32  pset 0x09, d=2
+  33  ldi r1, 0x03FE
+  34  msr r1, DRAM_ADDR
+  35  ldi r2, 0xC100
+  36  msr r2, DRAM_DATA
+  37  add r2, r2, r15
+  38  msr r2, DRAM_DATA
+  39  add r2, r2, r15
+  40  msr r2, DRAM_DATA
+  41  add r2, r2, r15
+  42  msr r2, DRAM_DATA
+  43  ldi r1, 0x03FE
+  44  msr r1, DRAM_ADDR
+  45  ldi r2, 0xC100
+  46  ldi r3, 0x0004
+  47  mrs r4, DRAM_DATA
+  48  cmp r4, r2
+  49  jmp wrapok, z
+  50  add r7, r7, r15
+  51  add r2, r2, r15
+  52  djnz r3, wraplp
+  53  msr r0, DRAM_CTL
+  54  ldi r1, 0x0124
+  55  msr r1, DRAM_ADDR
+  56  ldi r2, 0x9ABC
+  57  msr r2, DRAM_DATA
+  58  mrs r4, DRAM_DATA
+  59  cmp r4, r2
+  60  jmp raok, z
+  61  add r7, r7, r15
+  62  ldi r1, 0x0026
+  63  msr r1, DRAM_ADDR
+  64  mrs r4, DRAM_DATA
+  65  ldi r2, 0x5A26
+  66  cmp r4, r2
+  67  jmp raok2, z
+  68  add r7, r7, r15
+  69  pset 0x11, d=2
+  70  ldi r2, 0x7F80
+  71  cmp r6, r2
+  72  jmp sumok, z
+  73  add r7, r7, r15
+  74  push r7
+  75  push r6
+  76  push r5
+  77  ldi r2, 0xD2A4
+  78  push r2
+  79  jmp have, rxne
+  80  jmp poll
+  81  pull r4
+  82  ldi r14, 0x0100
+  83  sub r14, r14, r15
+  84  cmp r4, r14
+  85  jmp poll, nz
+  86  ldi r2, 0xD2A6
+  87  push r2
+  88  hlt 
