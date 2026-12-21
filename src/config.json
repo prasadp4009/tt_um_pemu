@@ -74,7 +74,7 @@
 
   "//": "SRAM macro wiring (IHP RM_IHPSG13 macros, PDK ihp-sg13cmos5l):",
   "//": "EXTRA_VERILOG_MODELS gives Verilator lint + Yosys synthesis the blackbox",
-  "//": "stubs for the two SRAM macros instantiated in tt_um_pemu.v (the PDK Verilog",
+  "//": "stubs for the SRAM macros instantiated in tt_um_pemu.v (the PDK Verilog",
   "//": "models cannot be parsed by Verilator). MACROS declares the physical views.",
   "EXTRA_VERILOG_MODELS": [
     "test/sram_bb.v"
@@ -107,6 +107,10 @@
       "instances": {
         "u_imem": {
           "location": [205.68, 3.78],
+          "orientation": "FS"
+        },
+        "u_dram": {
+          "location": [1295.96, 3.78],
           "orientation": "FS"
         }
       }
@@ -143,14 +147,16 @@
     }
   },
 
-  "//": "Connect both SRAM power pin groups (core VDD! and array VDDARRAY!) to the",
+  "//": "Connect all SRAM power pin groups (core VDD! and array VDDARRAY!) to the",
   "//": "VPWR grid; macro Metal4 power columns repeat on an 11.24 um grid, so the",
   "//": "PDN stripe pitch/offset/spacing below align stripes to those columns.",
   "PDN_MACRO_CONNECTIONS": [
     "u_imem VPWR VGND VDD! VSS!",
     "u_imem VPWR VGND VDDARRAY! VSS!",
     "u_tmem VPWR VGND VDD! VSS!",
-    "u_tmem VPWR VGND VDDARRAY! VSS!"
+    "u_tmem VPWR VGND VDDARRAY! VSS!",
+    "u_dram VPWR VGND VDD! VSS!",
+    "u_dram VPWR VGND VDDARRAY! VSS!"
   ],
   "FP_PDN_VSPACING": 3.52,
   "FP_PDN_VOFFSET": 6.15,

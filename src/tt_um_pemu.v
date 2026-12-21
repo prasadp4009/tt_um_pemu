@@ -2,12 +2,15 @@
  * tt_um_pemu.v -- Tarang-32 Protocol Emulator ASIC top level (Tiny Tapeout).
  *
  * Worker D (integration), Phase 6. Integrates the three committed blocks
- * with the two foundry SRAM macros:
+ * with the three foundry SRAM macros:
  *   - tt_um_pemu_pe       : Tarang-32 PE core (Worker A)
  *   - tt_um_pemu_observer : trace observer (Worker B)
  *   - tt_um_pemu_host     : 2-wire host port (Worker C, amended Worker D)
  *   - RM_IHPSG13_1P_512x32_c2_bm_bist  : IMEM  (512x32, program store)
  *   - RM_IHPSG13_1P_1024x8_c2_bm_bist  : trace (1024x8, observer entries)
+ *   - RM_IHPSG13_1P_512x32_c2_bm_bist  : DRAM  (512x32, data RAM window,
+ *     PE-only via DRAM_ADDR/DRAM_DATA/DRAM_CTL sregs 0x14-0x16;
+ *     docs/isa_dram_addendum.md)
  *
  * Pin map (tt_um_* standard):
  *   ui_in[0]  -> host hp_rx          uo_out[0] -> host hp_tx
@@ -24,7 +27,7 @@
  *   - prog_mode discipline: the host deasserts prog_wen >= 1 cycle before
  *     dropping prog_mode (its FSM sequences LOAD_IMEM writes through
  *     S_LDW with wen pulsed only there).
- *   - A_DLY=1 on both macros (mandatory per SRAM_TRIAL.md); all BIST
+ *   - A_DLY=1 on all macros (mandatory per SRAM_TRIAL.md); all BIST
  *     controls/data/address tied 0.
  *
  * Known integration deviations (coordinator-visible):
@@ -82,6 +85,14 @@ module tt_um_pemu (
 /* verilator lint_on UNUSEDSIGNAL */
     wire [31:0] imem_din, imem_dout;
     wire [31:0] imem_bm;
+
+    // ------------------------------------------------------------------
+    // PE <-> DRAM macro (data RAM window, PE-only)
+    // ------------------------------------------------------------------
+    wire [8:0]  dram_addr;
+    wire        dram_men, dram_wen, dram_ren;
+    wire [31:0] dram_din, dram_dout;
+    wire [31:0] dram_bm;
 
     // ------------------------------------------------------------------
     // ------------------------------------------------------------------
@@ -178,6 +189,13 @@ module tt_um_pemu (
         .imem_din      (imem_din),
         .imem_dout     (imem_dout),
         .imem_bm       (imem_bm),
+        .dram_addr     (dram_addr),
+        .dram_men      (dram_men),
+        .dram_ren      (dram_ren),
+        .dram_wen      (dram_wen),
+        .dram_din      (dram_din),
+        .dram_dout     (dram_dout),
+        .dram_bm       (dram_bm),
         .pins_out      (pe_pins_out),
         .pins_oe       (pe_pins_oe),
         .pins_in       (pe_pins_in),
@@ -306,6 +324,29 @@ module tt_um_pemu (
         .A_DIN      (imem_din),
         .A_DOUT     (imem_dout),
         .A_BM       (imem_bm),
+        .A_DLY      (1'b1),
+        .A_BIST_EN  (1'b0),
+        .A_BIST_CLK (1'b0),
+        .A_BIST_MEN (1'b0),
+        .A_BIST_WEN (1'b0),
+        .A_BIST_REN (1'b0),
+        .A_BIST_ADDR(9'b0),
+        .A_BIST_DIN (32'b0),
+        .A_BIST_BM  (32'b0)
+    );
+
+    // ------------------------------------------------------------------
+    // DRAM macro: RM_IHPSG13_1P_512x32_c2_bm_bist (data RAM, PE-only)
+    // ------------------------------------------------------------------
+    RM_IHPSG13_1P_512x32_c2_bm_bist u_dram (
+        .A_CLK      (clk),
+        .A_MEN      (dram_men),
+        .A_WEN      (dram_wen),
+        .A_REN      (dram_ren),
+        .A_ADDR     (dram_addr),
+        .A_DIN      (dram_din),
+        .A_DOUT     (dram_dout),
+        .A_BM       (dram_bm),
         .A_DLY      (1'b1),
         .A_BIST_EN  (1'b0),
         .A_BIST_CLK (1'b0),

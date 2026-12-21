@@ -29,7 +29,7 @@
  *  - MSR STATUS W1C mask is bits [4:0] only (matches sim.py golden model;
  *    TRACE_WM[12] clears only via the OBS_CLR strobe). NOTE: ISA_v0.2.md §4
  *    bit table says "W1C via MSR" for bit 12 — flagged for the ISA lead.
- *  - MRS/MSR to unallocated sregs 0x14-0x3F: read-as-zero / write-ignored,
+ *  - MRS/MSR to unallocated sregs 0x17-0x3F: read-as-zero / write-ignored,
  *    no CONFIG_ERR (matches sim.py; T5 open).
  *  - HLT: T16 clock-gating -- the HLT base cycle performs no tick and, while
  *    halted, the synchronizer, timestamp and `cycles` counter all freeze
@@ -60,6 +60,23 @@
  *    (write cycles excepted) preserves the D8 intent (host-driven IMEM
  *    reads) and the fetch-prime invariant (GO fetches word 0).
  *
+ * - DATA RAM (dev/data-ram, ISA addendum docs/isa_dram_addendum.md):
+ *   512x32 1P SRAM behind an MRS/MSR sreg window -- DRAM_ADDR 0x14
+ *   (10-bit HALFWORD address), DRAM_DATA 0x15 (16-bit window),
+ *   DRAM_CTL 0x16 ([0]=AUTO_INC). No new opcode, no stalls: every DRAM
+ *   access is an ordinary 1+d instruction. The macro address is presented
+ *   combinationally during the base cycle (like IMEM next-PC): MSR
+ *   DRAM_ADDR presents the NEW address, so MRS DRAM_DATA in the next
+ *   instruction reads mem[addr]; MRS DRAM_DATA with AUTO_INC presents
+ *   addr+1, so back-to-back MRS stream 1 halfword/cycle; MSR DRAM_DATA
+ *   writes (REN held 1 = macro write-through) and back-to-back MSR
+ *   stream 1 halfword/cycle. One documented hazard: MRS DRAM_DATA in
+ *   the instruction immediately after an AUTO_INC MSR DRAM_DATA write
+ *   reads stale DOUT (the port was busy writing); firmware inserts one
+ *   bubble instruction (or a delay field) on write->read turnaround.
+ *   Address wraps modulo 1024 halfwords. Window regs reset (addr=0,
+ *   AUTO_INC=0) on rst_n/prog_mode; SRAM contents are NOT reset.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 `default_nettype none
@@ -84,6 +101,15 @@ module tt_um_pemu_pe (
     output wire [31:0] imem_din,
     output wire [31:0] imem_bm,
     input  wire [31:0] imem_dout,
+    // DRAM macro port (RM_IHPSG13_1P_512x32_c2_bm_bist, data RAM window;
+    // see header note + docs/isa_dram_addendum.md)
+    output wire [8:0]  dram_addr,
+    output wire        dram_men,
+    output wire        dram_ren,
+    output wire        dram_wen,
+    output wire [31:0] dram_din,
+    output wire [31:0] dram_bm,
+    input  wire [31:0] dram_dout,
     // Pins
     input  wire [7:0]  pins_in,
     output wire [7:0]  pins_out,
@@ -202,6 +228,9 @@ module tt_um_pemu_pe (
     reg [7:0]  wmark_r;
     reg [1:0]  prescaler_r;
     reg        obs_en_r, obs_arm_r;
+    // Data RAM window (sregs 0x14-0x16)
+    reg [9:0]  dram_addr_r;        // halfword address 0..1023
+    reg        dram_autoinc_r;     // DRAM_CTL[0]
     // Control
     reg        halted;
     reg        prog_mode_d;
@@ -350,6 +379,25 @@ module tt_um_pemu_pe (
                           (prescaler_r == 2'd1) ? 13'd16 :
                           (prescaler_r == 2'd2) ? 13'd256 : 13'd4096;
 
+    // Data RAM window decode (base-cycle presentation, see header note)
+    wire dram_msr_addr = exec_active && (opcode == OP_MSR) &&
+                         (instr[16:11] == 6'h14);
+    wire dram_msr_data = exec_active && (opcode == OP_MSR) &&
+                         (instr[16:11] == 6'h15);
+    wire dram_mrs_data = exec_active && (opcode == OP_MRS) &&
+                         (instr[16:11] == 6'h15);
+    wire [9:0] dram_addr_next = dram_addr_r + 10'd1;
+    // Halfword address presented to the macro during this cycle:
+    // MSR DRAM_ADDR presents the new address (read lands next cycle);
+    // MRS DRAM_DATA+AUTO_INC presents addr+1 (stream prefetch);
+    // everything else presents the current window address (refresh /
+    // write target), so DOUT always holds mem[dram_addr_r] when settled.
+    wire [9:0] dram_present = dram_msr_addr ? rf_rd0[9:0] :
+                              (dram_mrs_data && dram_autoinc_r) ?
+                                  dram_addr_next : dram_addr_r;
+    wire [15:0] dram_rdata = dram_addr_r[0] ? dram_dout[31:16]
+                                            : dram_dout[15:0];
+
     // Special-register read mux
     reg [15:0] sreg_read;
     wire pe_running_w = rst_n && !prog_mode && !halted;
@@ -376,6 +424,9 @@ module tt_um_pemu_pe (
             6'h11: sreg_read = {14'd0, prescaler_r};
             6'h12: sreg_read = {13'd0, obs_arm_r, 1'b0, obs_en_r};
             6'h13: sreg_read = evtflag;
+            6'h14: sreg_read = {6'd0, dram_addr_r};   // DRAM_ADDR
+            6'h15: sreg_read = dram_rdata;           // DRAM_DATA
+            6'h16: sreg_read = {15'd0, dram_autoinc_r}; // DRAM_CTL
             default: sreg_read = 16'd0;  // unallocated: read-as-zero (T5 open)
         endcase
     end
@@ -422,6 +473,8 @@ module tt_um_pemu_pe (
             prescaler_r     <= 2'd0;
             obs_en_r        <= 1'b0;
             obs_arm_r       <= 1'b0;
+            dram_addr_r     <= 10'd0;
+            dram_autoinc_r  <= 1'b0;
             // halted is cleared by rst_n only: it persists across prog_mode
             // (HALT_REQ 0x0A: the request is registered; wake needs GO with
             // halt_req low). See the halted branch below.
@@ -620,6 +673,8 @@ module tt_um_pemu_pe (
                             end
                             OP_MRS: begin
                                 regs[rd] <= sreg_read;
+                                if (instr[16:11] == 6'h15 && dram_autoinc_r)
+                                    dram_addr_r <= dram_addr_next;
                                 pc <= pc_plus1;
                                 if (dly != 5'd0) begin
                                     state <= ST_DELAY; dcnt <= dly;
@@ -653,6 +708,14 @@ module tt_um_pemu_pe (
                                         if (rf_rd0[1])
                                             obs_arm_r <= 1'b1;
                                     end
+                                    6'h14: dram_addr_r    <= rf_rd0[9:0];
+                                    6'h15: begin
+                                        // write commits via dram_wen this
+                                        // base cycle (macro write-through)
+                                        if (dram_autoinc_r)
+                                            dram_addr_r <= dram_addr_next;
+                                    end
+                                    6'h16: dram_autoinc_r <= rf_rd0[0];
                                     // 0x13 EVTFLAG: MSR ignored (host clears).
                                     // RO + unallocated: MSR ignored (T5 open).
                                     default: ;
@@ -885,6 +948,22 @@ module tt_um_pemu_pe (
     assign imem_ren  = (prog_mode && prog_wen) ? 8'h00 : 8'hFF;
     assign imem_din  = prog_din;
     assign imem_bm   = (prog_mode && prog_wen) ? 32'hFFFFFFFF : 32'h0;
+
+    // ------------------------------------------------------------------
+    // DRAM macro interface
+    // MEN/REN held 1: reads refresh DOUT with mem[dram_addr_r] every
+    // cycle; write cycles are write-through (datasheet operation table:
+    // MEN=1, REN=1, WEN=1), so DOUT after a no-increment write is the
+    // merged written word and read-after-write same-address is exact.
+    // WEN only in the MSR DRAM_DATA base cycle (exec_active gates
+    // halted/prog_mode/ena); delay cycles never write.
+    // ------------------------------------------------------------------
+    assign dram_addr = dram_present[9:1];
+    assign dram_men  = 1'b1;
+    assign dram_ren  = 1'b1;
+    assign dram_wen  = dram_msr_data;
+    assign dram_din  = {rf_rd0, rf_rd0};
+    assign dram_bm   = dram_addr_r[0] ? 32'hFFFF0000 : 32'h0000FFFF;
 
     // ------------------------------------------------------------------
     // Outputs
