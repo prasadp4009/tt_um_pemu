@@ -248,6 +248,32 @@ def check_stepper():
     return (f"12 STEP pulses high 5000 cyc (100us), period 25000 cyc (2kHz), "
             f"DIR 1x8 then 0x4, DIR setup {setup1}/{setup2} cyc, cycles={cyc}")
 
+# ---------------------------------------------------------------- wiegand
+def check_wiegand():
+    wave, tx, cyc = run_wave("wiegand")
+    d0, d1 = pin_wave(wave, 0), pin_wave(wave, 1)
+    pulses_all = [(s, wd, 0) for s, wd in pulses(d0, 0) if wd >= 100]
+    pulses_all += [(s, wd, 1) for s, wd in pulses(d1, 0) if wd >= 100]
+    pulses_all.sort()
+    assert len(pulses_all) == 26, f"pulses {len(pulses_all)}"
+    assert set(wd for _, wd, _ in pulses_all) == {2500}, \
+        sorted(set(wd for _, wd, _ in pulses_all))
+    intervals = [pulses_all[i + 1][0] - pulses_all[i][0] for i in range(25)]
+    assert all(12495 <= iv <= 12510 for iv in intervals), intervals
+    bits = [b for _, _, b in pulses_all]
+    even, facility = bits[0], int("".join(map(str, bits[1:9])), 2)
+    card = int("".join(map(str, bits[9:25])), 2)
+    odd = bits[25]
+    assert (facility, card) == (0x2A, 0x1234), (hex(facility), hex(card))
+    first12 = bits[1:13]
+    last12 = bits[13:25]
+    assert (sum(first12) + even) % 2 == 0, "even parity"
+    assert (sum(last12) + odd) % 2 == 1, "odd parity"
+    assert tx == [0x2A, 0x1234, 0x5747, 0x5748], tx
+    return (f"26 bits facility=0x2A card=0x1234, even/odd parity verified, "
+            f"pulse low 2500 cyc (50us), interval 12500 cyc (250us) "
+            f"max dev {max(abs(iv-12500) for iv in intervals)}, cycles={cyc}")
+
 # ---------------------------------------------------------------- registry
 CHECKS = {n[6:]: f for n, f in sorted(globals().items())
           if n.startswith("check_") and callable(f)}
