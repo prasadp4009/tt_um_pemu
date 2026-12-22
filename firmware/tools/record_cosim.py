@@ -169,6 +169,10 @@ SCENARIOS = {
     "i2c":     [0x0001, 0xA2, 0, 0x00FF],
     "onewire": [0x0002, 0xA5, 0x00FF],
     "dram":    [0x00FF],
+    "ws2812":  [0x00FF],
+    "dmx":     [0x00FF],
+    "midi":    [0x00FF],
+    "lin":     [0x00FF],
 }
 
 

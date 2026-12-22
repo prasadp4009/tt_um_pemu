@@ -293,6 +293,7 @@ module emu_tt_loader (
     reg [8:0] ld_base, ld_n;   // LOAD chunk descriptor (9-bit: IMEM-512)
     reg [8:0] vf_base, vf_n;   // VERIFY chunk descriptor (9-bit: IMEM-512)
     reg [7:0] dr_n;            // drain count
+    reg [7:0] hlt_retry;       // HALT status poll retries (long demos)
     reg [7:0] txf_n, rxc;      // TXFIFO count / received bytes
     reg [7:0] w_hi;            // TXFIFO word high byte
     reg       byte_odd;
@@ -491,7 +492,7 @@ module emu_tt_loader (
             tx_byte <= 8'd0; tx_start <= 1'b0;
             start_d <= 1'b0;
             ld_base <= 9'd0; ld_n <= 9'd0; vf_base <= 9'd0; vf_n <= 9'd0;
-            dr_n <= 8'd0; txf_n <= 8'd0; rxc <= 8'd0;
+            dr_n <= 8'd0; txf_n <= 8'd0; rxc <= 8'd0; hlt_retry <= 8'd0;
             w_hi <= 8'd0; byte_odd <= 1'b0;
             txf_zeros <= 8'd0; zero_run <= 8'd0;
             three_zero <= 1'b0; txf_bad <= 1'b0;
@@ -542,6 +543,7 @@ module emu_tt_loader (
                         signature <= 32'd0; fault_lat <= inject_fault;
                         dbg0 <= 32'd0; dbg1 <= 32'd0; dbg2 <= 32'd0;
                         bcnt <= 8'd0; tcnt <= 18'd0; dcnt <= 9'd0;
+                        hlt_retry <= 8'd0;
                         rec_run <= 1'b0; rec_pulse_done <= 1'b0; rec_timeout <= 1'b0;
                         st_r <= T_RST;
                     end
@@ -746,7 +748,16 @@ module emu_tt_loader (
                     if (tcnt == 18'd200) begin tcnt <= 18'd0; st_r <= T_ST3_TX; end
                 end
                 T_ST3_TX: tx_step(T_ST3_AK);
-                T_ST3_AK: rx_ack(T_ST3_RX, 8'h0E);
+                T_ST3_AK: begin
+                    // Firmware result/ack words may still be draining
+                    // from the TX FIFO ahead of the status ack; discard
+                    // non-A5 bytes instead of failing (long GENERIC_MODE
+                    // demos push after the early drain).
+                    tcnt <= tcnt + 18'd1;
+                    if (rx_valid && rx_byte == 8'hA5) begin
+                        tcnt <= 18'd0; st_r <= T_ST3_RX;
+                    end else if (tcnt == RX_TIMEOUT) do_fail(8'h0E);
+                end
                 T_ST3_RX: begin
                     tcnt <= tcnt + 18'd1;
                     if (rx_valid) begin
@@ -769,6 +780,13 @@ module emu_tt_loader (
 `else
                             st_r <= T_DR2_TX;
 `endif
+                        end else if (!fault_lat && hlt_retry < 8'd250) begin
+                            // Long GENERIC_MODE demos still running: poll
+                            // again. Keeps host RX active (autobaud
+                            // re-arms after >65535 idle clocks, so one
+                            // long wait cannot be used instead).
+                            hlt_retry <= hlt_retry + 8'd1;
+                            st_r <= T_HLT_W;
                         end else begin
                             // DIAG: HALT status mismatch. Drain TX FIFO,
                             // capture first 4 bytes in dbg1, count in
