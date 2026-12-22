@@ -124,7 +124,45 @@ def check_modbus():
             f"byte pitches {pitches}, silent gaps pre={pre} post>=91140 cyc "
             f"(>=3.5 chars), cycles={cyc}")
 
-CHECKS = {"modbus": check_modbus}
+
+def check_dali():
+    wave, tx, cyc = run_wave("dali")
+    w = pin(wave, 0)
+    # frame starts at first falling edge (start bit 1 = low then high)
+    j = 10
+    while not (w[j] == 1 and w[j + 1] == 0):
+        j += 1
+    start = j + 1
+    te = 20833  # half-bit: 416.67 us @50MHz (bit 833.33us = 41667 cyc)
+    bits = []
+    for i in range(17):
+        first = level_at(w, start + i * 2 * te + te // 2)
+        second = level_at(w, start + i * 2 * te + 3 * te // 2)
+        assert (first, second) in ((0, 1), (1, 0)), f"bit {i} halves {(first, second)}"
+        bits.append(1 if (first, second) == (0, 1) else 0)
+    assert bits[0] == 1, "start bit != 1"
+    addr = int("".join(map(str, bits[1:9])), 2)
+    data = int("".join(map(str, bits[9:17])), 2)
+    assert addr == 0x0A, f"addr byte {addr:02X} != 0A (short addr 5, S=0)"
+    assert data == 0x64, f"data {data:02X} != 64"
+    # every transition lies on the Te grid (loop overhead drift < 300 cyc)
+    es = [c for c, _ in edges(w) if c >= start]
+    resid = [abs((c - start) - round((c - start) / te) * te) for c in es]
+    assert max(resid) < 300, f"edge off Te grid by {max(resid)} cyc"
+    spacings = [es[i + 1] - es[i] for i in range(len(es) - 1)]
+    assert all(abs(s / te - round(s / te)) * te < 300 and round(s / te) in (1, 2)
+               for s in spacings), f"half-bit spacings {spacings}"
+    # stop: idle high >= 4*Te after last bit cell (17 bits = 34 Te);
+    # stop rise is the last edge, ~34Te after frame start (+loop drift)
+    assert abs((es[-1] - start) - 34 * te) < 1000, f"stop rise at {es[-1]-start}"
+    assert all(v == 1 for v in w[es[-1]:es[-1] + 4 * te]), "stop < 2 bits idle"
+    assert tx == [0x0A64, 0xDA10, 0xDA12], [hex(t) for t in tx]
+    frame_te = (es[-1] - start) / 34
+    return (f"forward frame start=1 addr=0A (short5,S=0) data=64 Manchester "
+            f"(1=low->high, 0=high->low) MSB first, Te measured {frame_te:.1f} cyc "
+            f"(theory 20833, bit 41667 cyc = 1200 baud), stop >=4Te idle, cycles={cyc}")
+
+CHECKS = {"modbus": check_modbus, "dali": check_dali}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)
     ok = True
