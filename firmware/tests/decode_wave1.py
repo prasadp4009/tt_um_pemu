@@ -228,6 +228,26 @@ def check_sent():
             f"(seed5, zero-augmented, table LFSR-checked), pause 24 ticks, "
             f"tick 150 cyc exact, low 744 cyc, cycles={cyc}")
 
+# ---------------------------------------------------------------- stepper
+def check_stepper():
+    wave, tx, cyc = run_wave("stepper")
+    step, dirw = pin_wave(wave, 0), pin_wave(wave, 1)
+    hi = [(s, wd) for s, wd in pulses(step, 1) if wd >= 100]
+    assert len(hi) == 12, f"STEP pulses {len(hi)}"
+    assert set(wd for _, wd in hi) == {5000}, [wd for _, wd in hi]
+    dirs = [dirw[s] for s, _ in hi]
+    assert dirs == [1] * 8 + [0] * 4, dirs
+    periods = [hi[i + 1][0] - hi[i][0] for i in range(11) if i != 7]
+    assert set(periods) == {25000}, sorted(set(periods))
+    # DIR must be stable >= 2000 cycles (40us) before first STEP of a burst
+    dir_edges = [c for c, v in edges(dirw)]
+    setup1 = hi[0][0] - dir_edges[0]
+    setup2 = hi[8][0] - dir_edges[-1]
+    assert setup1 >= 2000 and setup2 >= 2000, (setup1, setup2)
+    assert tx == [12, 0x5354, 0x5355], tx
+    return (f"12 STEP pulses high 5000 cyc (100us), period 25000 cyc (2kHz), "
+            f"DIR 1x8 then 0x4, DIR setup {setup1}/{setup2} cyc, cycles={cyc}")
+
 # ---------------------------------------------------------------- registry
 CHECKS = {n[6:]: f for n, f in sorted(globals().items())
           if n.startswith("check_") and callable(f)}
