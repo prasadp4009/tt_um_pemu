@@ -225,7 +225,38 @@ def check_qspi():
             f"48 CLK rises under one CS# segment, CLK period median {med} cyc "
             f"(~{50_000_000/med/1000:.0f} kHz), cycles={cyc}")
 
-CHECKS = {"modbus": check_modbus, "dali": check_dali, "qspi": check_qspi}
+def check_i2s():
+    wave, tx, cyc = run_wave("i2s")
+    rises = clk_rises(wave, 2)  # BCLK pin2
+    assert len(rises) == 65, f"BCLK rises {len(rises)} != 65 (1 dummy + 4x16)"
+    ws = [(wave[c] >> 0) & 1 for c in rises]   # WS pin0
+    sd = [(wave[c] >> 3) & 1 for c in rises]   # SD pin3
+    assert ws == [0]*16 + [1]*16 + [0]*16 + [1]*16 + [0], f"WS seq {ws}"
+    # 1-BCLK delay: channel data = 16 SD samples after the WS-edge cell
+    chans = []
+    for idx in (0, 16, 32, 48):
+        chans.append(int("".join(map(str, sd[idx+1:idx+17])), 2))
+    assert chans == [0x1234, 0x5678, 0x9ABC, 0xDEF0], [hex(c) for c in chans]
+    assert sd[0] == 0, "dummy delay cell SD != 0"
+    periods = [rises[i+1] - rises[i] for i in range(64)]
+    assert all(30 <= p <= 42 for p in periods), f"BCLK periods {sorted(set(periods))}"
+    ws_period = rises[32] - rises[0]
+    assert 32*30 <= ws_period <= 32*42, ws_period
+    # SD/WS change only while BCLK low
+    bclk = pin(wave, 2)
+    for pp in (0, 3):
+        for c, _ in edges(pin(wave, pp)):
+            if c > rises[0] - 50:
+                assert bclk[c] == 0 and bclk[c-1] == 0, f"pin{pp} changed while BCLK high @{c}"
+    assert tx == [0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x4932, 0x4934], [hex(t) for t in tx]
+    med = sorted(periods)[32]
+    return (f"L=1234 R=5678 L=9ABC R=DEF0 reconstructed (MSB first, 1-BCLK "
+            f"delay after WS edge, SD/WS change on BCLK low, sample rising), "
+            f"BCLK period median {med} cyc ({50_000_000/med/1e6:.2f} MHz), "
+            f"16 BCLK/channel, WS period {ws_period} cyc = 32 BCLK "
+            f"({50_000_000/ws_period/1000:.1f} kHz frame), cycles={cyc}")
+
+CHECKS = {"modbus": check_modbus, "dali": check_dali, "qspi": check_qspi, "i2s": check_i2s}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)
     ok = True
