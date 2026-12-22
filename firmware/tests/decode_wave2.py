@@ -256,7 +256,141 @@ def check_i2s():
             f"16 BCLK/channel, WS period {ws_period} cyc = 32 BCLK "
             f"({50_000_000/ws_period/1000:.1f} kHz frame), cycles={cyc}")
 
-CHECKS = {"modbus": check_modbus, "dali": check_dali, "qspi": check_qspi, "i2s": check_i2s}
+# --------------------------------------------------------------------------
+def crc8_smbus(data):
+    crc = 0
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return crc
+
+class SmbusPeer:
+    """SMBus slave at 0x48: ACKs write bytes; on read returns
+    0x3C + PEC. Watches SCL/SDA via pin_drv/pdir (open-drain:
+    pin_drv bit 0 = drive low, 1 = released). Drives SDA low for
+    ACK / data-0, releases for data-1."""
+    def __init__(self):
+        self.prev_scl, self.prev_sda = 1, 1
+        self.phase = "idle"   # idle/recv/ack/tx/tx_ack
+        self.bit_cnt, self.shift, self.first = 0, 0, True
+        self.last_byte, self.addr_read = 0, False
+        self.seen_rise, self.master_acked = False, False
+        self.tx_queue, self.tx_byte, self.tx_rises, self.tx_idx = [], 0, 0, 0
+    def _drive(self, sim, bit):
+        sim.peer_drv = {7: 0} if bit == 0 else {}
+    def _present_tx_bit(self, sim):
+        self._drive(sim, (self.tx_byte >> (7 - self.tx_idx)) & 1)
+    def __call__(self, sim):
+        scl = 0 if ((sim.pdir >> 6) & 1 and ((sim.pin_drv >> 6) & 1) == 0) else 1
+        master_low = (sim.pdir >> 7) & 1 and ((sim.pin_drv >> 7) & 1) == 0
+        peer_low = sim.peer_drv.get(7, None) == 0
+        sda = 0 if (master_low or peer_low) else 1
+        start = scl == 1 and self.prev_sda == 1 and sda == 0
+        stop = scl == 1 and self.prev_sda == 0 and sda == 1
+        if start:
+            self.phase, self.bit_cnt, self.shift, self.first = "recv", 0, 0, True
+            sim.peer_drv = {}
+        elif stop:
+            self.phase = "idle"
+            sim.peer_drv = {}
+        elif scl == 1 and self.prev_scl == 0:  # SCL rising: sample
+            if self.phase == "recv":
+                self.shift = ((self.shift << 1) | sda) & 0xFF
+                self.bit_cnt += 1
+                if self.bit_cnt == 8:
+                    self.last_byte = self.shift
+                    if self.first:
+                        self.addr_read = (self.shift == 0x91)
+                        self.first = False
+            elif self.phase == "ack":
+                self.seen_rise = True
+            elif self.phase == "tx":
+                self.tx_rises += 1
+            elif self.phase == "tx_ack":
+                self.seen_rise = True
+                self.master_acked = (sda == 0)
+        elif scl == 0 and self.prev_scl == 1:  # SCL falling: drive
+            if self.phase == "recv" and self.bit_cnt == 8:
+                self._drive(sim, 0)  # ACK
+                self.phase, self.seen_rise = "ack", False
+            elif self.phase == "ack" and self.seen_rise:
+                if self.addr_read:
+                    pec = crc8_smbus([0x90, 0x02, 0x91, 0x3C])
+                    self.tx_queue = [0x3C, pec]
+                    self.tx_byte = self.tx_queue.pop(0)
+                    self.tx_rises, self.tx_idx = 0, 0
+                    self.phase = "tx"
+                    self._present_tx_bit(sim)
+                else:
+                    sim.peer_drv = {}
+                    self.phase, self.bit_cnt, self.shift = "recv", 0, 0
+            elif self.phase == "tx":
+                if self.tx_rises >= 8:
+                    sim.peer_drv = {}  # release for master ACK/NACK
+                    self.phase, self.seen_rise = "tx_ack", False
+                elif self.tx_rises > 0:
+                    self.tx_idx += 1
+                    self._present_tx_bit(sim)
+            elif self.phase == "tx_ack" and self.seen_rise:
+                if self.master_acked and self.tx_queue:
+                    self.tx_byte = self.tx_queue.pop(0)
+                    self.tx_rises, self.tx_idx = 0, 0
+                    self.phase = "tx"
+                    self._present_tx_bit(sim)
+                else:
+                    sim.peer_drv = {}
+                    self.phase = "idle"
+        self.prev_scl = scl
+        peer_low = sim.peer_drv.get(7, None) == 0
+        self.prev_sda = 0 if (master_low or peer_low) else 1
+PEERS["smbus"] = SmbusPeer
+
+def i2c_decode(wave):
+    """Returns (segments, scl_rises); segment = (kind, [(byte, ack_bit)])
+    kind in start/rep_start/stop-terminated list in wire order."""
+    scl, sda = pin(wave, 6), pin(wave, 7)
+    segments, bits, rises = [], [], []
+    in_txn = False
+    for c in range(1, len(wave)):
+        if scl[c] == 1 and sda[c-1] == 1 and sda[c] == 0:  # START / Sr
+            if in_txn:
+                segments.append(("rep_start", bits))
+            in_txn, bits = True, []
+        elif scl[c] == 1 and sda[c-1] == 0 and sda[c] == 1:  # STOP
+            if in_txn:
+                segments.append(("stop", bits))
+            in_txn, bits = False, []
+        elif in_txn and scl[c-1] == 0 and scl[c] == 1:
+            bits.append(sda[c]); rises.append(c)
+    out = []
+    for kind, bits in segments:
+        byts = []
+        for i in range(0, len(bits) - 8, 9):  # complete byte+ACK groups only
+            byts.append((int("".join(map(str, bits[i:i+8])), 2), bits[i+8]))
+        out.append((kind, byts))
+    return out, rises
+
+def check_smbus():
+    wave, tx, cyc = run_wave("smbus")
+    segs, rises = i2c_decode(wave)
+    pec_w = crc8_smbus([0x90, 0x01, 0xA5])
+    pec_r = crc8_smbus([0x90, 0x02, 0x91, 0x3C])
+    expect = [("stop", [(0x90,0),(0x01,0),(0xA5,0),(pec_w,0)]),
+              ("rep_start", [(0x90,0),(0x02,0)]),
+              ("stop", [(0x91,0),(0x3C,0),(pec_r,1)])]
+    assert segs == expect, f"segments {segs} != {expect}"
+    periods = [rises[i+1]-rises[i] for i in range(len(rises)-1)
+               if rises[i+1]-rises[i] < 1000]
+    med = sorted(periods)[len(periods)//2]
+    assert 400 <= med <= 600, f"SCL period median {med}"
+    assert tx == [0x3C, 1, pec_r, 0x5342, 0x5344], [hex(t) for t in tx]
+    return (f"Write Byte 90 01 A5 PEC={pec_w:02X}, Read Byte 90 02 Sr 91 "
+            f"-> 3C ACK PEC={pec_r:02X} NACK, all ACKs correct, PEC "
+            f"CRC-8/0x07 verified both ways + firmware pec_ok=1, "
+            f"SCL period median {med} cyc ({50_000_000/med/1000:.0f} kHz), cycles={cyc}")
+
+CHECKS = {"modbus": check_modbus, "dali": check_dali, "qspi": check_qspi, "i2s": check_i2s, "smbus": check_smbus}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)
     ok = True
