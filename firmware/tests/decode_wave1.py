@@ -1,0 +1,199 @@
+"""Wire decoders for Wave-1 timing-showcase proof firmware.
+
+Runs each firmware image in the ISA golden model (sim.py), captures ALL
+pins every core tick, and decodes the protocol from the waveform --
+values and timing checked against the protocol spec, not firmware intent.
+Peer models (DHT22 / quadrature / HX711) live here and are shared with
+record_wave1.py so the golden trace and the decoder see the same peer.
+Usage: python3 firmware/tests/decode_wave1.py [proto ...]
+50 MHz core: 1 cycle = 20 ns.
+"""
+import os, sys
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "firmware", "tools"))
+from sim import Sim
+from record_cosim import load_hex
+
+# ---------------------------------------------------------------- peers
+def peer_dht22():
+    """DHT22 sensor on pin0 (open-drain, pull-up). Waits for host start
+    (low >= 10000 cycles then release), waits 30us, then 80us low /
+    80us high, then 40 bits MSB first: 50us low, 27us high = 0,
+    70us high = 1. Payload humidity 45.2% (452), temp 23.5C (235),
+    checksum = sum of first 4 bytes & 0xFF."""
+    payload = [0x01, 0xC4, 0x00, 0xEB]
+    payload.append(sum(payload) & 0xFF)
+    bits = [(b >> k) & 1 for b in payload for k in range(7, -1, -1)]
+    st = {"phase": "idle", "low_start": None, "t0": None, "segs": []}
+    def peer(sim):
+        drv = sim.pin_drv & 1
+        if st["phase"] == "idle":
+            sim.peer_drv = {0: None}
+            if drv == 0 and (sim.pdir & 1):
+                if st["low_start"] is None:
+                    st["low_start"] = sim.cycle
+            elif drv == 1 and st["low_start"] is not None:
+                if sim.cycle - st["low_start"] >= 10000:
+                    # host released: build segment schedule from now
+                    segs = []
+                    t = sim.cycle + 1500          # 30us host-release delay
+                    segs.append((t, 0)); t += 4000  # 80us response low
+                    segs.append((t, None)); t += 4000  # 80us response high
+                    for bit in bits:
+                        segs.append((t, 0)); t += 2500   # 50us bit low
+                        segs.append((t, None)); t += 3500 if bit else 1350
+                    segs.append((t, 0)); t += 2500  # trailing low
+                    segs.append((t, None))
+                    st["segs"] = segs
+                    st["phase"] = "reply"
+                st["low_start"] = None
+        else:
+            cur = None
+            for start, lvl in st["segs"]:
+                if sim.cycle >= start:
+                    cur = lvl
+                else:
+                    break
+            sim.peer_drv = {0: cur}
+    return peer
+
+def peer_quadrature():
+    """Rotary encoder A=pin1, B=pin2. Gray sequence, A leads B = CW:
+    (A,B) 00->10->11->01->00 ... 8 CW detents (32 transitions) then
+    4 CCW detents (16 transitions), one transition every 200 cycles
+    starting at cycle 1000."""
+    cw = [(0, 0), (1, 0), (1, 1), (0, 1)]
+    seq = [cw[0]]
+    idx = 0
+    for _ in range(32):
+        idx = (idx + 1) % 4
+        seq.append(cw[idx])
+    for _ in range(16):
+        idx = (idx - 1) % 4
+        seq.append(cw[idx])
+    def peer(sim):
+        if sim.cycle < 1000:
+            k = 0
+        else:
+            k = min(1 + (sim.cycle - 1000) // 200, len(seq) - 1)
+        a, b = seq[k]
+        sim.peer_drv = {1: a, 2: b}
+    return peer
+
+def peer_hx711():
+    """HX711 ADC: DOUT=pin1, SCK=pin0 (firmware). DOUT low = ready.
+    On each SCK rising edge present the next data bit MSB first
+    (value 0x0ABCDE, 24 bits); on the 25th (gain-select) pulse DOUT
+    goes high (not ready)."""
+    value = 0x0ABCDE
+    bits = [(value >> k) & 1 for k in range(23, -1, -1)]
+    st = {"prev_sck": 0, "count": 0, "dout": 0}
+    def peer(sim):
+        sck = sim.pin_drv & 1
+        if sck == 1 and st["prev_sck"] == 0:
+            if st["count"] < 24:
+                st["dout"] = bits[st["count"]]
+            else:
+                st["dout"] = 1
+            st["count"] += 1
+        st["prev_sck"] = sck
+        sim.peer_drv = {1: st["dout"]}
+    return peer
+
+PEERS = {"dht22": peer_dht22, "quadrature": peer_quadrature,
+         "hx711": peer_hx711}
+
+# ---------------------------------------------------------------- harness
+def run_wave(proto):
+    words = load_hex(os.path.join(ROOT, "test", "cosim", "hex", proto + ".hex"))
+    sim = Sim(list(words))
+    sim.rx_fifo = [0x00FF]
+    sim.peer_drv = {}
+    sim.pins_peer = PEERS[proto]() if proto in PEERS else None
+    wave = []
+    orig = sim._tick_delay
+    def hooked():
+        orig()
+        wave.append(sim.pins_phys & 0xFF)
+    sim._tick_delay = hooked
+    n = 0
+    while not sim.halted and n < 8_000_000:
+        n += sim.step()
+    assert sim.halted, f"{proto}: did not halt"
+    return wave, sim.host_pop_tx_words(), len(wave)
+
+def pin_wave(wave, pin):
+    return [(w >> pin) & 1 for w in wave]
+
+def pulses(wave, level):
+    """(start, width) of runs at level in a 0/1 list."""
+    out, start = [], None
+    for i, v in enumerate(wave):
+        if v == level and start is None:
+            start = i
+        elif v != level and start is not None:
+            out.append((start, i - start)); start = None
+    if start is not None:
+        out.append((start, len(wave) - start))
+    return out
+
+def edges(wave):
+    """(cycle, new_level) for every transition in a 0/1 list."""
+    out = []
+    prev = wave[0]
+    for i, v in enumerate(wave):
+        if v != prev:
+            out.append((i, v))
+            prev = v
+    return out
+
+# ---------------------------------------------------------------- dshot
+def check_dshot():
+    wave, tx, cyc = run_wave("dshot")
+    w = pin_wave(wave, 0)
+    hi = [(s, wd) for s, wd in pulses(w, 1) if wd >= 10]
+    # group into frames by idle gap > 200 cycles between pulses
+    frames, cur = [], [hi[0]]
+    for p in hi[1:]:
+        if p[0] - (cur[-1][0] + cur[-1][1]) > 200:
+            frames.append(cur); cur = [p]
+        else:
+            cur.append(p)
+    frames.append(cur)
+    assert len(frames) == 4, f"expected 4 frames, got {len(frames)}"
+    gaps = []
+    for fi, fr in enumerate(frames):
+        assert len(fr) == 16, f"frame {fi}: {len(fr)} bits"
+        bits = []
+        for s, wd in fr:
+            assert 28 <= wd <= 34 or 59 <= wd <= 66, f"high width {wd}"
+            bits.append(1 if wd > 45 else 0)
+        periods = [fr[i + 1][0] - fr[i][0] for i in range(15)]
+        assert set(periods) <= {83, 84}, f"bit periods {sorted(set(periods))}"
+        avg = sum(periods) / len(periods)
+        assert abs(avg - 250 / 3) < 0.2, f"avg period {avg}"
+        frame = int("".join(map(str, bits)), 2)
+        value, crc = frame >> 4, frame & 0xF
+        expect_crc = ((value ^ (value >> 4) ^ (value >> 8)) & 0xF)
+        assert crc == expect_crc, f"CRC {crc:X} != {expect_crc:X}"
+        throttle, telemetry = value >> 1, value & 1
+        assert (throttle, telemetry) == (1000, 0), (throttle, telemetry)
+        if fi:
+            gaps.append(fr[0][0] - (frames[fi - 1][-1][0] + frames[fi - 1][-1][1]))
+    assert all(470 <= g <= 530 for g in gaps), f"frame gaps {gaps}"
+    assert tx == [0x7D0A, 4, 0x4453, 0x4454], tx
+    return (f"4 frames x 16 bits, throttle=1000 telemetry=0 CRC=A verified, "
+            f"period 83/84 avg 83.33 cyc (1.667us), T1H~62 T0H~31, "
+            f"gaps {gaps} cyc (~10us), cycles={cyc}")
+
+CHECKS = {"dshot": check_dshot}
+if __name__ == "__main__":
+    names = sys.argv[1:] or list(CHECKS)
+    ok = True
+    for n in names:
+        try:
+            print(f"[PASS] {n}: {CHECKS[n]()}")
+        except AssertionError as e:
+            ok = False
+            print(f"[FAIL] {n}: {e}")
+    sys.exit(0 if ok else 1)
