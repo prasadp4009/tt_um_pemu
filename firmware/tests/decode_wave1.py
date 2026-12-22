@@ -186,7 +186,51 @@ def check_dshot():
             f"period 83/84 avg 83.33 cyc (1.667us), T1H~62 T0H~31, "
             f"gaps {gaps} cyc (~10us), cycles={cyc}")
 
-CHECKS = {"dshot": check_dshot}
+# ---------------------------------------------------------------- sent
+SENT_CRC_TABLE = [0, 13, 7, 10, 14, 3, 9, 4, 1, 12, 6, 11, 15, 2, 8, 5]
+
+def sent_crc(data_nibbles):
+    """SAE J2716 CRC-4: poly x^4+x^3+x^2+1, seed 5, data nibbles only
+    (status excluded), augmented with a zero nibble."""
+    crc = 5
+    for n in list(data_nibbles) + [0]:
+        crc = SENT_CRC_TABLE[crc] ^ n
+    return crc
+
+def check_sent():
+    # verify the table independently: table[x] must equal x advanced by
+    # 4 zero-bit LFSR shifts (poly low bits 0xD), and the J2716 worked
+    # example data [7,4,8,7,4,8] must reproduce through the same code
+    for x in range(16):
+        r = x
+        for _ in range(4):
+            fb = (r >> 3) & 1
+            r = ((r << 1) & 0xF) ^ (0xD if fb else 0)
+        assert r == SENT_CRC_TABLE[x], (x, r)
+    assert sent_crc([7, 4, 8, 7, 4, 8]) == 0x3  # J2716 example vector
+    wave, tx, cyc = run_wave("sent")
+    w = pin_wave(wave, 0)
+    falls = [c for c, v in edges(w) if v == 0]
+    assert len(falls) == 8, f"falling edges {len(falls)}"
+    intervals = [falls[i + 1] - falls[i] for i in range(7)]
+    assert all(iv % 150 == 0 for iv in intervals), intervals
+    ticks = [iv // 150 for iv in intervals]
+    assert ticks[0] == 56, f"sync {ticks[0]} ticks"
+    nibbles = [t - 12 for t in ticks[1:6]]
+    status, data, crc = nibbles[0], nibbles[1:4], nibbles[4]
+    assert status == 0x5 and data == [0xA, 0xB, 0xC], nibbles
+    assert crc == sent_crc(data), f"CRC {crc:X} != {sent_crc(data):X}"
+    assert ticks[6] == 24, f"pause {ticks[6]} ticks"
+    lows = [wd for s, wd in pulses(w, 0) if wd >= 100]
+    assert len(lows) == 8 and set(lows) == {744}, lows
+    assert tx == [0x5ABC, crc, 0x5345, 0x5346], tx
+    return (f"sync 56 ticks, status=5 data=A,B,C CRC={crc:X} verified "
+            f"(seed5, zero-augmented, table LFSR-checked), pause 24 ticks, "
+            f"tick 150 cyc exact, low 744 cyc, cycles={cyc}")
+
+# ---------------------------------------------------------------- registry
+CHECKS = {n[6:]: f for n, f in sorted(globals().items())
+          if n.startswith("check_") and callable(f)}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)
     ok = True
