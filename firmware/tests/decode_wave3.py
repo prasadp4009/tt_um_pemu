@@ -454,7 +454,7 @@ def check_cc1101():
             f"SCLK 11 cyc/bit (4.55MHz) high8/low3, cycles={cyc}")
 
 
-CHECKS = {"sbus": check_sbus, "crsf": check_crsf, "sport": check_sport, "lora": check_lora, "nrf24": check_nrf24}
+CHECKS = {"sbus": check_sbus, "crsf": check_crsf, "sport": check_sport, "lora": check_lora, "nrf24": check_nrf24, "cc1101": check_cc1101}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)
     ok = True
