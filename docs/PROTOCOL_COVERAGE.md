@@ -14,7 +14,7 @@ over protocol count; concurrent/dual roles a plus.
 | UART 115200 8N1 | start | ✅ | 125 w | 8,747 | FPGA + co-sim, wire-checked |
 | SPI master 1 MHz | start | ✅ | 71 w | 855 | FPGA pin-level (CS, 16 SCLK, MOSI) + co-sim |
 | I2C 100 kHz | start | ✅ | 209 w | 4,929 | FPGA + co-sim |
-| USB low-speed | stretch | ✅ enumeration device stack | 506 w | 326,997 | sim + co-sim scripted-host enumeration (128 packets, independent decoder, negative cases); merged TX+RX 299 w FPGA-proven earlier; Zybo harness loopback cannot script a host peer, so no FPGA enumeration claim; HID class demo ~596 w, over IMEM, not shipped |
+| USB low-speed | stretch | ✅ enumeration device stack | 506 w | 326,997 | sim + co-sim scripted-host enumeration (128 packets, independent decoder, negative cases); merged TX+RX 299 w FPGA-proven earlier; Zybo harness loopback cannot script a host peer, so no FPGA enumeration claim; HID class demo ~596 w, over IMEM, not shipped; device TX cells 33/34 cy, avg 33.46 cy/bit (+0.38%, inside LS ±1.5%), max cumulative edge deviation 12 cy over a 96-cell packet |
 | 10 Mbit Ethernet | stretch | ❌ on-chip | — | — | 10BASE-T infeasible on-chip (20 ns grid vs 50 ns Manchester half-bit, jitter, analog PHY); external-PHY route only |
 | JTAG | other | ✅ | 169 w | 3,013 | sim + co-sim (IDCODE), not FPGA |
 | SWD | other | ✅ | 111 w | 3,340 | sim + co-sim (IDCODE), not FPGA |

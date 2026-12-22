@@ -1,6 +1,6 @@
 """Tarang USB 1.1 low-speed DEVICE STACK test: scripted host enumeration.
 
-Firmware: firmware/usb/usb_stack.asm (510 words). Host preloads the fixed
+Firmware: firmware/usb/usb_stack.asm (506 words). Host preloads the fixed
 70-halfword descriptor image over the host port, then this test's peer
 plays a USB host on D+/D- (pins 0/1, J=0x02 K=0x01 SE0=0x00):
 
