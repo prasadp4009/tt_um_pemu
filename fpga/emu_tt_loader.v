@@ -38,6 +38,14 @@
 //   RD_TXFIFO : 06 01 20                    -> ACK + count + count bytes
 //   0x00      : NOP (also the autobaud sync when sync_armed)
 //
+// USB_STACK_MODE (with GENERIC_MODE, PROTO=usb_stack): after GO/RUNNING,
+// preload the fixed 70-halfword descriptor image over WR_RXFIFO in
+// 16-word chunks, start fpga/usb_ls_host_peer.v (scripted low-speed host
+// in fabric), wait for its checked enumeration, idle >65535 clocks to
+// re-arm host autobaud, resync, send the firmware halt word 0x0000, and
+// pass only if the peer passed all five stages and the PE halted.
+// Milestones 10-14 are the USB stages; dbg1/dbg2 carry peer evidence.
+//
 // FPGA-EMULATION-ONLY. Not for ASIC synthesis.
 //
 // SPDX-License-Identifier: Apache-2.0
@@ -52,6 +60,16 @@ module emu_tt_loader (
     input  wire [7:0]  uio_out,      // <- DUT uio_out (pin recorder)
     input  wire [7:0]  uio_oe,       // <- DUT uio_oe
     output wire        phase_reset,  // DUT reset during T_RST
+    // USB fabric host peer (USB_STACK_MODE only; unconnected otherwise)
+    output reg         peer_start,
+    input  wire        peer_done,
+    input  wire        peer_pass,
+    input  wire [7:0]  peer_fail_code,
+    input  wire [3:0]  peer_fail_reason,
+    input  wire [4:0]  peer_stage_mask,
+    input  wire [7:0]  peer_tx_packets,
+    input  wire [7:0]  peer_rx_packets,
+    input  wire [31:0] peer_signature,
     // control (already synchronized into clk domain by emu_tt_top)
     input  wire        start_test,   // level; rising edge starts a run
     input  wire        inject_fault, // latched at run start; vacuity hook
@@ -240,6 +258,83 @@ module emu_tt_loader (
                   (i == 3'd6) ? 8'h00 : 8'h3C;
     endfunction
 
+    // USB descriptor preload: exact 70 halfwords from
+    // firmware/tests/test_usb_stack.py PRELOAD, fed via WR_RXFIFO.
+    function [15:0] usb_preload_word(input [6:0] i);
+        case (i)
+            7'd0: usb_preload_word = 16'h0112;
+            7'd1: usb_preload_word = 16'h0110;
+            7'd2: usb_preload_word = 16'h0000;
+            7'd3: usb_preload_word = 16'h0800;
+            7'd4: usb_preload_word = 16'h1209;
+            7'd5: usb_preload_word = 16'h0001;
+            7'd6: usb_preload_word = 16'h0100;
+            7'd7: usb_preload_word = 16'h0100;
+            7'd8: usb_preload_word = 16'h0100;
+            7'd9: usb_preload_word = 16'h0000;
+            7'd10: usb_preload_word = 16'h0000;
+            7'd11: usb_preload_word = 16'h0000;
+            7'd12: usb_preload_word = 16'h0000;
+            7'd13: usb_preload_word = 16'h0000;
+            7'd14: usb_preload_word = 16'h0000;
+            7'd15: usb_preload_word = 16'h0000;
+            7'd16: usb_preload_word = 16'h0209;
+            7'd17: usb_preload_word = 16'h0012;
+            7'd18: usb_preload_word = 16'h0101;
+            7'd19: usb_preload_word = 16'h8000;
+            7'd20: usb_preload_word = 16'h0932;
+            7'd21: usb_preload_word = 16'h0004;
+            7'd22: usb_preload_word = 16'h0000;
+            7'd23: usb_preload_word = 16'h00ff;
+            7'd24: usb_preload_word = 16'h0000;
+            7'd25: usb_preload_word = 16'h0000;
+            7'd26: usb_preload_word = 16'h0000;
+            7'd27: usb_preload_word = 16'h0000;
+            7'd28: usb_preload_word = 16'h0000;
+            7'd29: usb_preload_word = 16'h0000;
+            7'd30: usb_preload_word = 16'h0000;
+            7'd31: usb_preload_word = 16'h0000;
+            7'd32: usb_preload_word = 16'h0304;
+            7'd33: usb_preload_word = 16'h0409;
+            7'd34: usb_preload_word = 16'h0000;
+            7'd35: usb_preload_word = 16'h0000;
+            7'd36: usb_preload_word = 16'h030e;
+            7'd37: usb_preload_word = 16'h0054;
+            7'd38: usb_preload_word = 16'h0061;
+            7'd39: usb_preload_word = 16'h0072;
+            7'd40: usb_preload_word = 16'h0061;
+            7'd41: usb_preload_word = 16'h006e;
+            7'd42: usb_preload_word = 16'h0067;
+            7'd43: usb_preload_word = 16'h0000;
+            7'd44: usb_preload_word = 16'h0000;
+            7'd45: usb_preload_word = 16'h0000;
+            7'd46: usb_preload_word = 16'h0000;
+            7'd47: usb_preload_word = 16'h0000;
+            7'd48: usb_preload_word = 16'h0100;
+            7'd49: usb_preload_word = 16'h1200;
+            7'd50: usb_preload_word = 16'h0200;
+            7'd51: usb_preload_word = 16'h1210;
+            7'd52: usb_preload_word = 16'h0300;
+            7'd53: usb_preload_word = 16'h0420;
+            7'd54: usb_preload_word = 16'h0301;
+            7'd55: usb_preload_word = 16'h0e24;
+            7'd56: usb_preload_word = 16'h0000;
+            7'd57: usb_preload_word = 16'h0000;
+            7'd58: usb_preload_word = 16'h0001;
+            7'd59: usb_preload_word = 16'h0005;
+            7'd60: usb_preload_word = 16'h0006;
+            7'd61: usb_preload_word = 16'h0002;
+            7'd62: usb_preload_word = 16'h0007;
+            7'd63: usb_preload_word = 16'h0001;
+            7'd64: usb_preload_word = 16'h0009;
+            7'd65: usb_preload_word = 16'h0004;
+            7'd66: usb_preload_word = 16'h000a;
+            7'd67: usb_preload_word = 16'h0003;
+            7'd68: usb_preload_word = 16'h0000;
+            7'd69: usb_preload_word = 16'h0000;
+            default: usb_preload_word = 16'h0000;
+        endcase
+    endfunction
     // ---------------- FSM states ----------------
     localparam [7:0]
         S_IDLE   = 8'h00,
@@ -262,7 +357,11 @@ module emu_tt_loader (
         T_TXF_RX = 8'h2E, T_TXF_EVAL = 8'h2F,
         T_OK     = 8'h30,
         T_DG_TX  = 8'h31, T_DG_AK = 8'h32, T_DG_CNT = 8'h33,
-        T_DG_RX  = 8'h34, T_DG_DONE = 8'h35;
+        T_DG_RX  = 8'h34, T_DG_DONE = 8'h35,
+        T_USB_PRE_TX = 8'h36, T_USB_PRE_AK = 8'h37,
+        T_USB_PEER_START = 8'h38, T_USB_PEER_WAIT = 8'h39,
+        T_USB_IDLE_WAIT = 8'h3A, T_USB_SYNC = 8'h3B,
+        T_USB_HLT_TX = 8'h3C, T_USB_HLT_AK = 8'h3D;
 
     // milestones
     localparam M_TX_IDLE = 0,  // hp_tx idles high after reset
@@ -280,6 +379,10 @@ module emu_tt_loader (
                M_PULSE   = 12, // CS# pulse captured on pins
                M_SPIOK   = 13, // 16 SCLK edges, MOSI = 0xA5,0x3C
                M_TXFIFO  = 14; // TX FIFO: words in {0,0xFFFF}, 3x 0x0000 found
+    // USB_STACK_MODE aliases: bits 10-14 = peer stages A-E;
+    // bit 8 = descriptor preload complete instead of TX drain.
+    localparam M_USB_A = 10, M_USB_B = 11, M_USB_C = 12,
+               M_USB_D = 13, M_USB_E = 14;
 
     reg [7:0] st_r;
     assign st = st_r;
@@ -294,6 +397,13 @@ module emu_tt_loader (
     reg [8:0] vf_base, vf_n;   // VERIFY chunk descriptor (9-bit: IMEM-512)
     reg [7:0] dr_n;            // drain count
     reg [7:0] hlt_retry;       // HALT status poll retries (long demos)
+    reg [6:0]  usb_pre_base;
+    reg [4:0]  usb_pre_n;
+    reg [21:0] usb_wait_cnt;
+    reg        peer_pass_lat;
+    reg [7:0]  peer_fail_lat;
+    wire [15:0] usb_pre_word =
+        usb_preload_word(usb_pre_base + {1'b0, bcnt[7:1]} - 7'd1);
     reg [7:0] txf_n, rxc;      // TXFIFO count / received bytes
     reg [7:0] w_hi;            // TXFIFO word high byte
     reg       byte_odd;
@@ -319,7 +429,7 @@ module emu_tt_loader (
     reg [7:0] txb;
     always @(*) begin
         case (st_r)
-            T_SYNC, T_RS1, T_RS2:
+            T_SYNC, T_RS1, T_RS2, T_USB_SYNC:
                 txb = 8'h00;
             T_ST_TX, T_ST2_TX, T_ST3_TX:
                 txb = (bcnt == 8'd0) ? 8'h08 : 8'h00;
@@ -346,6 +456,13 @@ module emu_tt_loader (
             T_XF_TX:
                 txb = (bcnt == 8'd0) ? 8'h05 :
                       (bcnt == 8'd1) ? 8'h08 : xf_byte(bcnt[2:0] - 3'd2);
+            T_USB_PRE_TX:
+                txb = (bcnt == 8'd0) ? 8'h05 :
+                      (bcnt == 8'd1) ? {3'b0, usb_pre_n, 1'b0} :
+                      bcnt[0] ? usb_pre_word[7:0] : usb_pre_word[15:8];
+            T_USB_HLT_TX:
+                txb = (bcnt == 8'd0) ? 8'h05 :
+                      (bcnt == 8'd1) ? 8'h02 : 8'h00;
             default:
                 txb = 8'h00;
         endcase
@@ -355,14 +472,18 @@ module emu_tt_loader (
     reg [7:0] tx_last;
     always @(*) begin
         case (st_r)
-            T_SYNC, T_RS1, T_RS2:
+            T_SYNC, T_RS1, T_RS2, T_USB_SYNC:
                 tx_last = 8'd0;                        // 1 byte
             T_VF_TX:
                 tx_last = 8'd4;                        // 5 bytes
             T_HLT_TX:
                 tx_last = 8'd3;                        // 4 bytes
             T_XF_TX:
-                tx_last = 8'd9;                        // 10 bytes
+                tx_last = 8'd9;
+            T_USB_PRE_TX:
+                tx_last = 8'd1 + {3'b0, usb_pre_n, 1'b0};
+            T_USB_HLT_TX:
+                tx_last = 8'd3;                        // 10 bytes
             T_LD_TX:
                 tx_last = 8'd3 + (ld_n[7:0] << 2);    // 4 + 4n bytes (n<=60 -> <=243)
             T_DR1_TX, T_DR2_TX, T_TXF_TX, T_DG_TX:
@@ -490,6 +611,10 @@ module emu_tt_loader (
             signature <= 32'd0; fault_lat <= 1'b0;
             dbg0 <= 32'd0; dbg1 <= 32'd0; dbg2 <= 32'd0;
             tx_byte <= 8'd0; tx_start <= 1'b0;
+            peer_start <= 1'b0;
+            usb_pre_base <= 7'd0; usb_pre_n <= 5'd0;
+            usb_wait_cnt <= 22'd0;
+            peer_pass_lat <= 1'b0; peer_fail_lat <= 8'd0;
             start_d <= 1'b0;
             ld_base <= 9'd0; ld_n <= 9'd0; vf_base <= 9'd0; vf_n <= 9'd0;
             dr_n <= 8'd0; txf_n <= 8'd0; rxc <= 8'd0; hlt_retry <= 8'd0;
@@ -502,6 +627,7 @@ module emu_tt_loader (
             rec_tcnt <= 18'd0; rec_pulse_done <= 1'b0; rec_timeout <= 1'b0;
         end else begin
             tx_start <= 1'b0;
+            peer_start <= 1'b0;
             start_d <= start_test;
             if (rx_valid && !done) signature <= sig_fold(signature, rx_byte);
 
@@ -544,6 +670,9 @@ module emu_tt_loader (
                         dbg0 <= 32'd0; dbg1 <= 32'd0; dbg2 <= 32'd0;
                         bcnt <= 8'd0; tcnt <= 18'd0; dcnt <= 9'd0;
                         hlt_retry <= 8'd0;
+                        usb_pre_base <= 7'd0; usb_pre_n <= 5'd0;
+                        usb_wait_cnt <= 22'd0;
+                        peer_pass_lat <= 1'b0; peer_fail_lat <= 8'd0;
                         rec_run <= 1'b0; rec_pulse_done <= 1'b0; rec_timeout <= 1'b0;
                         st_r <= T_RST;
                     end
@@ -709,7 +838,13 @@ module emu_tt_loader (
                         dbg0[15:8] <= rx_byte;
                         if ((rx_byte & 8'h80) && !(rx_byte & 8'h40)) begin
                             milestones[M_RUNNING] <= 1'b1;
+`ifdef USB_STACK_MODE
+                            usb_pre_base <= 7'd0;
+                            usb_pre_n <= 5'd16;
+                            st_r <= T_USB_PRE_TX;
+`else
                             st_r <= T_DR1_TX;
+`endif
                         end else do_fail(8'h0B);
                     end else if (tcnt == RX_TIMEOUT) do_fail(8'h0B);
                 end
@@ -769,7 +904,17 @@ module emu_tt_loader (
                         if (fault_lat ? ((rx_byte & 8'h80) && !(rx_byte & 8'h40))
                                       : ((rx_byte & 8'h40) && !(rx_byte & 8'h80))) begin
                             milestones[M_HALTED] <= 1'b1;
-`ifdef GENERIC_MODE
+`ifdef USB_STACK_MODE
+                            if (peer_pass_lat &&
+                                (milestones[14:10] == 5'b11111)) begin
+                                tt_pass <= 1'b1;
+                            end else begin
+                                fail_code <= (peer_fail_lat != 8'd0) ?
+                                             peer_fail_lat : 8'h17;
+                            end
+                            done <= 1'b1;
+                            st_r <= T_OK;
+`elsif GENERIC_MODE
                             // Generic protocol proof is complete here:
                             // LOAD + byte-exact VERIFY + GO + RUNNING +
                             // TX drain + HALTED, with the folded signature.
@@ -796,6 +941,74 @@ module emu_tt_loader (
                         end
                     end else if (tcnt == RX_TIMEOUT) do_fail(8'h0E);
                 end
+                // ============ USB_STACK_MODE: preload + fabric host ====
+                T_USB_PRE_TX: tx_step(T_USB_PRE_AK);
+                T_USB_PRE_AK: begin
+                    tcnt <= tcnt + 18'd1;
+                    if (rx_valid) begin
+                        tcnt <= 18'd0;
+                        if (rx_byte != 8'hA5) begin
+                            do_fail(8'h16);
+                        end else if (usb_pre_base + {2'b0, usb_pre_n}
+                                     >= 7'd70) begin
+                            milestones[M_DRAIN1] <= 1'b1; // preload done
+                            st_r <= T_USB_PEER_START;
+                        end else begin
+                            usb_pre_n <=
+                                ((7'd70 - (usb_pre_base +
+                                           {2'b0, usb_pre_n})) > 7'd16)
+                                ? 5'd16
+                                : (7'd70 - (usb_pre_base +
+                                            {2'b0, usb_pre_n}));
+                            usb_pre_base <= usb_pre_base +
+                                            {2'b0, usb_pre_n};
+                            st_r <= T_USB_PRE_TX;
+                        end
+                    end else if (tcnt == RX_TIMEOUT) do_fail(8'h16);
+                end
+                T_USB_PEER_START: begin
+                    peer_start <= 1'b1;
+                    usb_wait_cnt <= 22'd0;
+                    st_r <= T_USB_PEER_WAIT;
+                end
+                T_USB_PEER_WAIT: begin
+                    if (peer_done) begin
+                        peer_pass_lat <= peer_pass;
+                        peer_fail_lat <= peer_fail_code;
+                        milestones[14:10] <= peer_stage_mask;
+                        dbg1 <= {2'b0, peer_stage_mask, peer_fail_reason,
+                                 peer_tx_packets[6:0],
+                                 peer_rx_packets[5:0], peer_fail_code};
+                        dbg2 <= peer_signature;
+                        signature <= sig_fold(sig_fold(sig_fold(sig_fold(
+                            signature, peer_signature[31:24]),
+                            peer_signature[23:16]),
+                            peer_signature[15:8]),
+                            peer_signature[7:0]);
+                        usb_wait_cnt <= 22'd0;
+                        st_r <= T_USB_IDLE_WAIT;
+                    end else if (usb_wait_cnt >= 22'd1000000) begin
+                        peer_pass_lat <= 1'b0;
+                        peer_fail_lat <= 8'h17;
+                        dbg1 <= {2'b0, peer_stage_mask, peer_fail_reason,
+                                 peer_tx_packets[6:0],
+                                 peer_rx_packets[5:0], 8'h17};
+                        dbg2 <= peer_signature;
+                        usb_wait_cnt <= 22'd0;
+                        st_r <= T_USB_IDLE_WAIT;
+                    end else usb_wait_cnt <= usb_wait_cnt + 22'd1;
+                end
+                T_USB_IDLE_WAIT: begin
+                    // >65535 idle clocks re-arm host autobaud after the
+                    // long peer run; then resync before the halt frame.
+                    if (usb_wait_cnt >= 22'd70000) begin
+                        usb_wait_cnt <= 22'd0;
+                        st_r <= T_USB_SYNC;
+                    end else usb_wait_cnt <= usb_wait_cnt + 22'd1;
+                end
+                T_USB_SYNC: tx_step(T_USB_HLT_TX);
+                T_USB_HLT_TX: tx_step(T_USB_HLT_AK);
+                T_USB_HLT_AK: rx_ack(T_HLT_W, 8'h18);
                 // ============ pre-drain TX FIFO ============
                 T_DR2_TX: tx_step(T_DR2_AK);
                 T_DR2_AK: rx_ack(T_DR2_CNT, 8'h0F);

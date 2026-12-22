@@ -203,14 +203,54 @@ on Zybo, VERIFY counts are SPI 71, UART 125, I²C 209, 1-Wire 132 words
 | USB low-speed TX | 243 words; SETUP + DATA0, CRC5/CRC16 residues exact per an independent decoder, EOP SE0 66 cycles | ✅ Proven |
 | USB low-speed RX | 63-word standalone loop decodes 7/7 packet types (golden model only) | ⚠️ Partial — loop proven, not integrated (see below) |
 | USB merged TX+RX | **299-word** single image on the 512 build; 301-word variant proves chunk-base load/verify on Zybo | ✅ Proven (sim + co-sim + Zybo) |
+| USB low-speed **device stack** | **506-word** enumeration firmware (`firmware/usb/usb_stack.asm`): EP0 control transfers, GET_DESCRIPTOR (device/config/string from DRAM), SET_ADDRESS, SET/GET_CONFIGURATION, GET_STATUS, STALL on unsupported/class requests, bus-reset address reset; scripted-host enumeration + negative cases (wrong address, bad CRC5/CRC16, unsupported → STALL) verified packet-by-packet by an independent wire decoder, 128 packets, co-sim 326,997 cycles cycle-exact | ✅ Proven (sim + co-sim + **FPGA enumeration vs fabric host peer**, see below) |
 | 10BASE-T Ethernet | Manchester half-bit 2.5 cycles on the 20 ns grid (±10 ns jitter vs ±5.5 ns 802.3 limit); exact Manchester needs a 100 MHz grid vs the ~43.8 MHz slow-corner ceiling; needs an analog PHY, not digital GPIO | ❌ **Not feasible on-chip — not claimed** (external-PHY-over-MII would work as a system, but that is not an ISA achievement) |
 
-**USB, stated carefully.** Merged TX+RX in one 299-word image is proven.
-A complete USB *device stack* (enumeration and beyond) is firmware work
-beyond the shipped image, not a chip limitation. The RX loop alone is
-proven; the TX+RX integration gap on the 256-word baseline was a word
-budget (291 > 256), which the 512-word memory closes for the merged
-image.
+**USB, stated carefully.** Merged TX+RX in one 299-word image is proven,
+and so is a real enumerating low-speed *device stack* in 506 words:
+EP0 control transfers with DATA0/DATA1 toggle, descriptors streamed from
+data RAM, SET_ADDRESS applied after the status stage, unsupported and
+class requests STALLed, bus reset returning the address to 0 — all
+verified against a scripted host peer by an independent wire decoder
+(SYNC/PID/CRC5/CRC16/stuffing/NRZI/EOP recomputed per packet) and
+cycle-exact RTL co-simulation. What does **not** fit is a class demo on
+top: a HID interrupt-IN variant measured ~596 words after density
+trims, over the 512-word IMEM, so the shipped stack is
+enumeration + control only (vendor bulk is not legal at low speed and
+is not claimed). Known limits, stated plainly: SET_CONFIGURATION
+applies at SETUP decode rather than after the status stage;
+GET_STATUS reports device/interface status 0 (endpoint halt is
+enforced but not reported); CLEAR/SET_FEATURE STALL; a lost host ACK
+is not retried with the same toggle; suspend is tolerated idle-J and
+resume-K is ignored as an invalid packet (overlong garbage can clobber
+DRAM buffers — the host re-preloads the descriptor image after such
+abuse); packet processing plus RX re-arm exceeds the USB minimum
+interpacket gap, so a real host must use generous gaps (the scripted
+proof does). Descriptors are host-preloaded into DRAM as one fixed
+70-halfword image after firmware load, the same host-fed buffer model
+as the CAN payload.
+
+**FPGA enumeration proof (2026-12-22).** The Zybo harness now carries a
+scripted USB low-speed *host peer in fabric* (`fpga/usb_ls_host_peer.v`):
+it drives D+/D− on the TT pins at real 1.5 Mb/s timing (33/33/34-cycle
+cells at 50 MHz, SYNC/PID/CRC5/CRC16/NRZI/bit-stuffing/EOP generated in
+fabric) and decodes/checks every device response (PID + complement,
+DATA toggle, exact descriptor bytes, CRC16 recomputed, stuffing, EOP).
+Script: bus reset → GET_DESCRIPTOR(device,8) → SET_ADDRESS(5) (old
+address silent) → GET_DESCRIPTOR(device,18) in 8+8+2 chunks →
+GET_DESCRIPTOR(config) → language + product strings →
+SET_CONFIGURATION(1) → GET_CONFIGURATION → GET_STATUS → negatives
+(unsupported SET_FEATURE → STALL, wrong-address IN → silence, class
+GET_REPORT → STALL). On Zybo hardware @ 50 MHz: **PASS, milestones
+0x7fff (15/15, incl. PRELOAD + USB_A..USB_E), loader signature
+0xf84f507f, peer signature 0xec050f79, 68 host packets / 34 device
+packets, stage mask 0x1f** — bit-identical signature to the same
+harness in RTL simulation (`fpga/tb_usb_stack.v`). Electrical caveats,
+plainly: this proves the TT RTL + firmware on FPGA against a
+synchronous fabric host peer at real low-speed timing; it is **not**
+PC enumeration — there is no analog USB transceiver, no cable, and the
+D− pull-up is modeled in the harness bus resolution (enabled for the
+enumeration phase, mirroring the firmware's pmode pull-up enable).
 
 ## Waveforms (schematic — cycle counts are measured, shapes are illustrative)
 
@@ -378,6 +418,7 @@ three-stage equivalence methodology:
 | USB merged TX+RX (299w) @ 50 MHz | 0x03ff | 0x63063af2 | ✅ PASS |
 | USB merged TX+RX (301w, ahi=1 chunk-base load) @ 50 MHz | 0x03ff | 0x1611ee4b | ✅ PASS |
 | Ubproof @ 50 MHz | 0x03ff | 0x3896fcc5 | ✅ PASS |
+| USB device stack enumeration (506w, fabric host peer) @ 50 MHz | 0x7fff (15/15) | 0xf84f507f (peer 0xec050f79, 68 TX / 34 RX packets) | ✅ PASS |
 | SPI @ 125 MHz (×2 runs) | 0x7fff | 0xa6b864d9 (identical to 50 MHz) | ✅ PASS — but see the 125 MHz caveat in Limitations |
 | SPI fault-injection (fault 1) | caught at post-HALT RD_STATUS, fail_code 0xEE | 0xcb6b9ef1 | ✅ VACUITY-OK (no false pass) |
 
@@ -458,10 +499,13 @@ timing guidance above, the T17 decision item below, and these limits.
   scoped harness build (Observer-configuring firmware + loader-FSM
   extension + rebuild + validation). It is stated plainly here so no
   reader mistakes a sim trace for a board capture.
-- **USB device stack / 10BASE-T.** Merged USB TX+RX is proven; a
-  complete device stack (enumeration and beyond) is firmware work
-  beyond the shipped image. 10BASE-T is not feasible on-chip (three
-  independent grounds in the verdict table) and is not claimed.
+- **USB class demo / 10BASE-T.** The USB enumeration + EP0 control
+  stack is proven (506 words, sim + co-sim + FPGA enumeration vs a
+  fabric host peer; not PC enumeration — no analog transceiver, D−
+  pull-up modeled in harness); a HID interrupt endpoint
+  on top does not fit the 512-word IMEM alongside it (~596 words
+  measured) and is not claimed. 10BASE-T is not feasible on-chip
+  (three independent grounds in the verdict table) and is not claimed.
 - **Other defined behaviours** (documented, tested, even where the ISA
   TBD table still lists them open): illegal opcodes 24–63 execute as
   NOP and set CONFIG_ERR; CALL on a full return stack drops the call

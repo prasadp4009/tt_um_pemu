@@ -7,6 +7,7 @@
 # PROTO selects the firmware image compiled into the loader case-ROM:
 #   spi (default) -> exact 71-word SPI image, full 15-milestone SPI checks
 #   uart/i2c/onewire/usb_full/ubproof/usb_full301/dram/ws2812/dmx/midi/lin -> GENERIC_MODE: LOAD/VERIFY/GO/HALT + signature only
+#   usb_stack -> GENERIC_MODE+USB_STACK_MODE: descriptor preload + fabric USB host peer enumeration
 #
 # Top: fpga/emu_tt_top.v ; DUT: the real Tiny Tapeout wrapper src/tt_um_pemu.v ;
 # loader: fpga/emu_tt_loader.v (replicates test/test.py);
@@ -19,13 +20,13 @@
 
 if { $argc < 1 || $argc > 2 } {
     puts "usage: vivado -mode batch -source fpga/build_tt.tcl -tclargs FREQ ?PROTO?"
-    puts "FREQ in {50, 100, 125, 150}; PROTO in {spi, uart, i2c, onewire, usb_full, ubproof, usb_full301, dram, ws2812, dmx, midi, lin} (default spi)"
+    puts "FREQ in {50, 100, 125, 150}; PROTO in {spi, uart, i2c, onewire, usb_full, ubproof, usb_full301, dram, ws2812, dmx, midi, lin, usb_stack} (default spi)"
     exit 1
 }
 set FREQ [lindex $argv 0]
 set PROTO [expr {$argc == 2 ? [lindex $argv 1] : "spi"}]
-if {[lsearch {spi uart i2c onewire usb_full ubproof usb_full301 dram ws2812 dmx midi lin} $PROTO] < 0} {
-    puts "PROTO must be one of {spi, uart, i2c, onewire, usb_full, ubproof, usb_full301, dram, ws2812, dmx, midi, lin}, got '$PROTO'"
+if {[lsearch {spi uart i2c onewire usb_full ubproof usb_full301 dram ws2812 dmx midi lin usb_stack} $PROTO] < 0} {
+    puts "PROTO must be one of {spi, uart, i2c, onewire, usb_full, ubproof, usb_full301, dram, ws2812, dmx, midi, lin, usb_stack}, got '$PROTO'"
     exit 1
 }
 # Bitstream stem: keep the legacy emu_tt_<FREQ>.bit name for plain SPI builds
@@ -64,10 +65,13 @@ set proj fpga/proj_tt_${FREQ}
 create_project -force -part xc7z010clg400-1 tt_emu $proj
 
 # RTL: TT loader + TT top + BRAM models + the real TT wrapper (SystemVerilog)
-read_verilog [glob fpga/emu_tt_loader.v fpga/emu_tt_top.v fpga/sram_emu.v]
+read_verilog [glob fpga/emu_tt_loader.v fpga/emu_tt_top.v fpga/usb_ls_host_peer.v fpga/sram_emu.v]
 read_verilog -sv [glob src/tt_um_pemu.v src/tt_um_pemu_pe.v src/tt_um_pemu_host.v src/tt_um_pemu_observer.v]
 set_property file_type SystemVerilog [get_files [glob src/tt_um_pemu*.v]]
-if {$PROTO ne "spi"} {
+if {$PROTO eq "usb_stack"} {
+    set_property verilog_define {GENERIC_MODE=1 USB_STACK_MODE=1} [get_filesets sources_1]
+    puts "INFO: GENERIC_MODE=1 USB_STACK_MODE=1 defined for '$PROTO' build"
+} elseif {$PROTO ne "spi"} {
     set_property verilog_define {GENERIC_MODE=1} [get_filesets sources_1]
     puts "INFO: GENERIC_MODE=1 defined for '$PROTO' build"
 }
