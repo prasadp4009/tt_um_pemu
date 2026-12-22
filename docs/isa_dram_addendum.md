@@ -2,7 +2,7 @@
 
 *Status: implemented and merged to `main` 2026-12-21 (tag
 `v1.1-proven-dram`). First Stage-2 consumer: CAN DLC 0-8 TX streaming
-(`firmware/can/can.asm`, branch `dev/can-dlc`). This addendum is a
+(`firmware/can/can.asm`, merged to `main` 2026-12-22). This addendum is a
 pointer-form extension in the style of `docs/isa_v0.3_note.md`: the
 frozen ISA v0.2 text is not rewritten.*
 

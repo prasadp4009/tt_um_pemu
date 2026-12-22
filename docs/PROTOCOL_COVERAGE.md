@@ -1,6 +1,7 @@
 # Tarang Protocol Coverage — audit, expansion, consolidated sweep
 
-Branch `dev/protocols` (from main `83ef836`, 8x4 + data RAM), 2026-12-22.
+Built on `dev/protocols` (from main `83ef836`, 8x4 + data RAM) and
+merged to `main` 2026-12-22 together with `dev/can-dlc` (CAN DLC 0-8).
 Competition page list (Jane Street blog): start UART/SPI/I2C; stretch
 low-speed USB, 10 Mbit Ethernet; other interesting JTAG, SWD, PS/2, CAN.
 Judging: unique functionality + novel design/verification; flexibility
@@ -18,7 +19,7 @@ over protocol count; concurrent/dual roles a plus.
 | JTAG | other | ✅ | 169 w | 3,013 | sim + co-sim (IDCODE), not FPGA |
 | SWD | other | ✅ | 111 w | 3,340 | sim + co-sim (IDCODE), not FPGA |
 | PS/2 | other | ✅ both dirs | 216 w | 31,831 | sim + co-sim, not FPGA |
-| CAN 2.0A 1 Mb/s | other | ✅ DLC 0–8 TX | 294 w | can8 5,928 | sim + co-sim wire-decoder proven **on `dev/can-dlc`, not yet merged**; main still has DLC≤2 (255 w, 3,504); TX-only, no RX; not FPGA (no transceiver/peer) |
+| CAN 2.0A 1 Mb/s | other | ✅ DLC 0–8 TX | 294 w | can8 5,928 | sim + co-sim wire-decoder proven, on `main` since 2026-12-22; TX-only, no RX; not FPGA (no transceiver/peer) |
 | 1-Wire | beyond page | ✅ | 132 w | 28,050 | FPGA + co-sim |
 | Observer trace/debug | beyond page | ✅ | — | — | differentiator; host RD_TRACE exists, Zybo harness capture path still open |
 | WS2812/NeoPixel | beyond page | ✅ new | 57 w | 18,156 | co-sim + wire decoder (this branch) |
@@ -87,14 +88,12 @@ caveat as UART/I2C/1-Wire/USB FPGA proofs.
 
 ## 4. Consolidated sweep
 
-See scoreboard in the branch report / CI. Existing co-sim cases on
-main: spi 855, uart 8,747, i2c 4,929, onewire 28,050, jtag 3,013,
-swd 3,340, ps2 31,831, can 3,504, can_arb 300, usb 3,871,
-usb_full 6,297, dram 3,169 cycles. New: ws2812 18,156, dmx 120,046,
-midi 96,036, lin 210,092. CAN DLC>2 cases (can8 5,928, can8z 6,529)
-are proven on `dev/can-dlc` and listed separately — branches are not
-merged here. All 16 co-sim cases PASS cycle-exact in one sweep
-(2026-12-22). Baselines re-run on this branch: Verilator bench
+Co-sim cases on merged main: spi 855, uart 8,747, i2c 4,929,
+onewire 28,050, jtag 3,013, swd 3,340, ps2 31,831, can 3,517,
+can_arb 306, can8 5,928, can8z 6,529, usb 3,871, usb_full 6,297,
+dram 3,169, ws2812 18,156, dmx 120,046, midi 96,036, lin 210,092
+cycles. All 18 co-sim cases PASS cycle-exact in one sweep on merged
+main (2026-12-22). Baselines re-run on merged main: Verilator bench
 681/681 PASS (PE 401, host 177, observer 35, top 68), formal 37/37
 PASS, TT template test 1/1 PASS. RTL untouched (`src/` diff empty).
 
@@ -110,7 +109,6 @@ single long wait cannot be used — host autobaud re-arms after
 
 ## 5. Open decisions
 
-Merge order vs `dev/can-dlc` (both touch firmware/ + docs/; conflicts
-expected in README/docs index, not RTL); depth pick next (USB device
+Depth pick next (USB device
 stack recommended); Observer hardware capture; simulator DRAM-window
 modeling (website JS simulator still doesn't model DRAM).

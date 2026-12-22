@@ -1,6 +1,6 @@
 # CAN 2.0A stretch protocol — Tarang (tt_um_pemu)
 
-> **Update 2026-12-21 (branch `dev/can-dlc`): DLC cap lifted.** The data
+> **Update 2026-12-21 (merged to `main` 2026-12-22): DLC cap lifted.** The data
 > RAM (`docs/isa_dram_addendum.md`) now holds the payload; firmware is
 > 294/512 words and transmits the full DLC 0-8 range, streaming
 > halfwords from DRAM inside the inter-bit gap (every cell exactly 50
