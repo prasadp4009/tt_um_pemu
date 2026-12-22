@@ -178,9 +178,58 @@ module emu_tt_top (
     assign ena_w = 1'b1;
     assign rst_n_w = loader_rst_n & ~phase_reset;
 
+`ifdef USB_STACK_MODE
+    // USB fabric host peer on logical pins 0/1 (D+/D-). Resolution
+    // mirrors firmware/tools/sim.py: a driven 0 wins, else a driven 1,
+    // else the modeled D- pull-up (J idle). No analog transceiver.
+    wire        peer_start_w;
+    wire        peer_done_w, peer_pass_w;
+    wire [7:0]  peer_fail_code_w;
+    wire [3:0]  peer_fail_reason_w;
+    wire [4:0]  peer_stage_mask_w;
+    wire [7:0]  peer_tx_packets_w, peer_rx_packets_w;
+    wire [31:0] peer_signature_w;
+    wire        peer_host_oe_w;
+    wire [1:0]  peer_host_state_w;
+    // Modeled D- pull-up enabled only for the enumeration phase
+    // (peer_start): firmware init captures r15=1 via pget before it
+    // enables the pull-up in pmode, so an always-on modeled pull-up
+    // would corrupt that invariant (r15=3). pmode is not visible
+    // outside the TT wrapper, so peer_start is the harness proxy.
+    reg usb_pullup_en = 1'b0;
+    always @(posedge test_clk) begin
+        if (!loader_rst_n) usb_pullup_en <= 1'b0;
+        else if (peer_start_w) usb_pullup_en <= 1'b1;
+    end
+    wire [1:0]  usb_bus_w;
+    assign usb_bus_w[0] =
+        ((uio_oe_w[0] && !uio_out_w[0]) ||
+         (peer_host_oe_w && !peer_host_state_w[0])) ? 1'b0 :
+        ((uio_oe_w[0] && uio_out_w[0]) ||
+         (peer_host_oe_w && peer_host_state_w[0])) ? 1'b1 : 1'b0;
+    assign usb_bus_w[1] =
+        ((uio_oe_w[1] && !uio_out_w[1]) ||
+         (peer_host_oe_w && !peer_host_state_w[1])) ? 1'b0 :
+        ((uio_oe_w[1] && uio_out_w[1]) ||
+         (peer_host_oe_w && peer_host_state_w[1])) ? 1'b1 : usb_pullup_en;
+    assign uio_in_w = {6'b0, usb_bus_w};
+    usb_ls_host_peer u_usb_peer (
+        .clk(test_clk), .rst_n(loader_rst_n), .start(peer_start_w),
+        .bus_state(usb_bus_w), .dut_oe(uio_oe_w[1:0]),
+        .host_oe(peer_host_oe_w), .host_state(peer_host_state_w),
+        .busy(), .done(peer_done_w), .pass(peer_pass_w),
+        .fail_code(peer_fail_code_w),
+        .fail_reason(peer_fail_reason_w),
+        .stage_mask(peer_stage_mask_w),
+        .tx_packets(peer_tx_packets_w),
+        .rx_packets(peer_rx_packets_w),
+        .signature(peer_signature_w)
+    );
+`else
     // TT pad loopback: undriven pins read as 0; driven pins self-read back
     // (the SPI firmware self-reads a driven pin).
     assign uio_in_w = uio_out_w & uio_oe_w;
+`endif
 
     tt_um_pemu u_dut (
         .ui_in  (ui_in_w),
@@ -213,6 +262,27 @@ module emu_tt_top (
         .uio_out      (uio_out_w),
         .uio_oe       (uio_oe_w),
         .phase_reset  (phase_reset),
+`ifdef USB_STACK_MODE
+        .peer_start   (peer_start_w),
+        .peer_done    (peer_done_w),
+        .peer_pass    (peer_pass_w),
+        .peer_fail_code(peer_fail_code_w),
+        .peer_fail_reason(peer_fail_reason_w),
+        .peer_stage_mask(peer_stage_mask_w),
+        .peer_tx_packets(peer_tx_packets_w),
+        .peer_rx_packets(peer_rx_packets_w),
+        .peer_signature(peer_signature_w),
+`else
+        .peer_start   (),
+        .peer_done    (1'b0),
+        .peer_pass    (1'b0),
+        .peer_fail_code(8'd0),
+        .peer_fail_reason(4'd0),
+        .peer_stage_mask(5'd0),
+        .peer_tx_packets(8'd0),
+        .peer_rx_packets(8'd0),
+        .peer_signature(32'd0),
+`endif
         .start_test   (vio_start_s),
         .inject_fault (vio_fault_s),
         .milestones   (milestones),

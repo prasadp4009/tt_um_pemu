@@ -14,7 +14,7 @@ over protocol count; concurrent/dual roles a plus.
 | UART 115200 8N1 | start | ✅ | 125 w | 8,747 | FPGA + co-sim, wire-checked |
 | SPI master 1 MHz | start | ✅ | 71 w | 855 | FPGA pin-level (CS, 16 SCLK, MOSI) + co-sim |
 | I2C 100 kHz | start | ✅ | 209 w | 4,929 | FPGA + co-sim |
-| USB low-speed | stretch | ✅ enumeration device stack | 506 w | 326,997 | sim + co-sim scripted-host enumeration (128 packets, independent decoder, negative cases); merged TX+RX 299 w FPGA-proven earlier; Zybo harness loopback cannot script a host peer, so no FPGA enumeration claim; HID class demo ~596 w, over IMEM, not shipped; device TX cells 33/34 cy, avg 33.46 cy/bit (+0.38%, inside LS ±1.5%), max cumulative edge deviation 12 cy over a 96-cell packet |
+| USB low-speed | stretch | ✅ enumeration device stack | 506 w | 326,997 | sim + co-sim scripted-host enumeration (128 packets, independent decoder, negative cases) + **FPGA enumeration vs fabric host peer** (`fpga/usb_ls_host_peer.v`, real 1.5 Mb/s timing, 68 host / 34 device packets, stages A–E incl. STALL/silence negatives, milestones 0x7fff, peer sig 0xec050f79; not PC enumeration — no analog transceiver, D− pull-up modeled in harness); merged TX+RX 299 w FPGA-proven earlier; HID class demo ~596 w, over IMEM, not shipped; device TX cells 33/34 cy, avg 33.46 cy/bit (+0.38%, inside LS ±1.5%), max cumulative edge deviation 12 cy over a 96-cell packet |
 | 10 Mbit Ethernet | stretch | ❌ on-chip | — | — | 10BASE-T infeasible on-chip (20 ns grid vs 50 ns Manchester half-bit, jitter, analog PHY); external-PHY route only |
 | JTAG | other | ✅ | 169 w | 3,013 | sim + co-sim (IDCODE), not FPGA |
 | SWD | other | ✅ | 111 w | 3,340 | sim + co-sim (IDCODE), not FPGA |
@@ -105,7 +105,13 @@ FPGA (Zybo Z7-10, 50 MHz, generic harness LOAD/VERIFY/GO/HALT,
 milestones 0x03ff, loopback, no external peer): ws2812 PASS
 sig 0x4545403f, dmx PASS sig 0xd4ecb57a, midi PASS sig 0x1ac42861,
 lin PASS sig 0x23f995af; SPI @50 regression PASS milestones 0x7fff
-sig 0xa6b864d9. Harness fix included: loader now polls RD_STATUS
+sig 0xa6b864d9. USB device stack enumeration on FPGA (2026-12-22,
+fabric host peer in harness, descriptor preload via loader host port):
+PASS milestones 0x7fff (PRELOAD + USB_A..USB_E), loader sig
+0xf84f507f, peer sig 0xec050f79, 68 host / 34 device packets, stage
+mask 0x1f — identical signature in RTL sim (`fpga/tb_usb_stack.v`).
+Not PC enumeration: no analog transceiver/cable, D− pull-up modeled
+in harness bus resolution (enabled for enumeration phase). Harness fix included: loader now polls RD_STATUS
 until halted (<=250 retries, discarding pending TX bytes before the
 ack) because long demos outlast the single fixed HALT wait, and a
 single long wait cannot be used — host autobaud re-arms after
@@ -113,7 +119,8 @@ single long wait cannot be used — host autobaud re-arms after
 
 ## 5. Open decisions
 
-Merge `dev/usb-stack` (enumeration stack) or not; HID class demo
+Merge `dev/usb-stack` (enumeration stack, now FPGA-proven vs fabric
+host peer) or not; HID class demo
 scope (needs ~84 words freed or a smaller stack); CAN RX; Observer
 hardware capture; simulator DRAM-window modeling (website JS
 simulator still doesn't model DRAM).

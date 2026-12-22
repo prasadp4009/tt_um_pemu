@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gen_fw_rom.py -- swap the loader case-ROM firmware image per protocol.
 
-Usage: python3 fpga/gen_fw_rom.py {spi,uart,i2c,onewire,usb_full,ubproof,usb_full301,dram,ws2812,dmx,midi,lin}
+Usage: python3 fpga/gen_fw_rom.py {spi,uart,i2c,onewire,usb_full,ubproof,usb_full301,dram,ws2812,dmx,midi,lin,usb_stack}
 
 Reads test/cosim/hex/<proto>.hex (one 32-bit word per line), regenerates the
 img_word() case function in fpga/emu_tt_loader.v, updates IMG_WORDS, then
@@ -11,7 +11,7 @@ the hex source. Exits nonzero on any mismatch.
 import os, re, sys
 
 PROTO = sys.argv[1]
-assert PROTO in ("spi", "uart", "i2c", "onewire", "usb_full", "ubproof", "usb_full301", "dram", "ws2812", "dmx", "midi", "lin"), PROTO
+assert PROTO in ("spi", "uart", "i2c", "onewire", "usb_full", "ubproof", "usb_full301", "dram", "ws2812", "dmx", "midi", "lin", "usb_stack"), PROTO
 
 REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 hexpath = f"{REPO}/test/cosim/hex/{PROTO}.hex"

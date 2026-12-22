@@ -19,7 +19,7 @@ set fault [lindex $argv 1]
 set PROTO [expr {$argc >= 3 ? [lindex $argv 2] : "spi"}]
 # GENERIC_MODE builds only set the core milestones 0-9 (LOAD/VERIFY/GO/HALT);
 # the SPI pin/TXFIFO milestones 10-14 stay clear by design.
-set exp_ms [expr {$PROTO eq "spi" ? 0x7FFF : 0x03FF}]
+set exp_ms [expr {($PROTO eq "spi" || $PROTO eq "usb_stack") ? 0x7FFF : 0x03FF}]
 puts "=== TT TEST ${FREQ} MHz fault=$fault proto=$PROTO ==="
 
 open_hw_manager
@@ -182,7 +182,11 @@ dec_snap snap_ee
 puts "status=0x[format %08x $status] (tt_pass=$tpass fail_code=0x[format %02x $fcode] milestones=0x[format %04x $ms])"
 puts "signature=0x[format %08x $sig]"
 
-set mnames {TX_IDLE ST_PROG LOAD0 LOAD1 VF0 VF1 GO RUNNING DRAIN1 HALTED DRAIN2 XFER PULSE SPIOK TXFIFO}
+if {$PROTO eq "usb_stack"} {
+    set mnames {TX_IDLE ST_PROG LOAD0 LOAD1 VF0 VF1 GO RUNNING PRELOAD HALTED USB_A USB_B USB_C USB_D USB_E}
+} else {
+    set mnames {TX_IDLE ST_PROG LOAD0 LOAD1 VF0 VF1 GO RUNNING DRAIN1 HALTED DRAIN2 XFER PULSE SPIOK TXFIFO}
+}
 puts "--- milestones ---"
 for {set b 0} {$b < 15} {incr b} {
     set hit [expr {($ms >> $b) & 1}]
@@ -205,6 +209,14 @@ set txf_zeros [expr {($dbg2 >> 16) & 0xFF}]
 set txf_bad   [expr {($dbg2 >> 15) & 1}]
 set three_z   [expr {($dbg2 >> 14) & 1}]
 puts "TXFIFO: words=$txf_n zeros=$txf_zeros bad=$txf_bad three_consecutive_zero=$three_z"
+if {$PROTO eq "usb_stack"} {
+    set usb_stage [expr {($dbg1 >> 25) & 0x1F}]
+    set usb_reason [expr {($dbg1 >> 21) & 0xF}]
+    set usb_tx [expr {($dbg1 >> 14) & 0x7F}]
+    set usb_rx [expr {($dbg1 >> 8) & 0x3F}]
+    set usb_fail [expr {$dbg1 & 0xFF}]
+    puts "USB peer: stage_mask=0x[format %02x $usb_stage] tx_packets=$usb_tx rx_packets=$usb_rx fail_code=0x[format %02x $usb_fail] fail_reason=$usb_reason peer_signature=0x[format %08x $dbg2]"
+}
 
 # --- 6. verdict ---
 if {$fault == 1} {
