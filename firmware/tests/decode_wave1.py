@@ -325,6 +325,39 @@ def check_quadrature():
     return (f"48 Gray transitions every 200 cyc, 32 CW + 16 CCW "
             f"(8 detents CW, 4 CCW), net +16, TX matches, cycles={cyc}")
 
+# ---------------------------------------------------------------- dht22
+def check_dht22():
+    wave, tx, cyc = run_wave("dht22")
+    w = pin_wave(wave, 0)
+    lows = [(s, wd) for s, wd in pulses(w, 0) if wd >= 10]
+    # host start low, peer response low, 40 bit lows, trailing low
+    assert len(lows) == 43, f"low pulses {len(lows)}"
+    start_w = lows[0][1]
+    assert 49000 <= start_w <= 51000, f"host start low {start_w} (1ms)"
+    resp_low = lows[1][1]
+    assert 3900 <= resp_low <= 4100, f"response low {resp_low} (80us)"
+    bit_lows = [wd for _, wd in lows[2:42]]
+    assert all(2400 <= wd <= 2600 for wd in bit_lows), sorted(set(bit_lows))
+    # response high = gap between response low end and first bit low
+    resp_high = lows[2][0] - (lows[1][0] + lows[1][1])
+    assert 3900 <= resp_high <= 4100, f"response high {resp_high} (80us)"
+    # bit highs = gaps between successive bit lows
+    highs = [lows[i + 1][0] - (lows[i][0] + lows[i][1]) for i in range(2, 42)]
+    bits = []
+    for h in highs:
+        assert 1200 <= h <= 1500 or 3350 <= h <= 3650, f"bit high {h}"
+        bits.append(1 if h > 2400 else 0)
+    byts = [int("".join(map(str, bits[i:i + 8])), 2) for i in range(0, 40, 8)]
+    assert byts == [0x01, 0xC4, 0x00, 0xEB, 0xB0], [hex(b) for b in byts]
+    assert (sum(byts[:4]) & 0xFF) == byts[4], "checksum"
+    humidity = ((byts[0] << 8) | byts[1]) / 10
+    temp = (((byts[2] & 0x7F) << 8) | byts[3]) / 10
+    assert (humidity, temp) == (45.2, 23.5), (humidity, temp)
+    assert tx == byts + [1, 0x4448, 0x4449], tx
+    return (f"host start low {start_w} cyc (1ms), response 80/80us, "
+            f"40 bits humidity=45.2% temp=23.5C checksum B0 verified, "
+            f"TX==peer payload, cycles={cyc}")
+
 # ---------------------------------------------------------------- registry
 CHECKS = {n[6:]: f for n, f in sorted(globals().items())
           if n.startswith("check_") and callable(f)}
