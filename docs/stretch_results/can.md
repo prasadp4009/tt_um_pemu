@@ -1,4 +1,19 @@
 # CAN 2.0A stretch protocol — Tarang (tt_um_pemu)
+
+> **Update 2026-12-21 (branch `dev/can-dlc`): DLC cap lifted.** The data
+> RAM (`docs/isa_dram_addendum.md`) now holds the payload; firmware is
+> 294/512 words and transmits the full DLC 0-8 range, streaming
+> halfwords from DRAM inside the inter-bit gap (every cell exactly 50
+> cycles). Golden DLC sweep (0,1,2,3,5,8 incl. all-0x00 / all-0xFF
+> stuff-heavy payloads, ACK withheld, arbitration loss, DLC>8 reject)
+> passes with an independent wire decoder (wire CRC = recomputed in
+> every frame); co-sim `can` 3517, `can_arb` 306, `can8` 5928,
+> `can8z` 6529 cycles, all cycle-exact vs RTL. The sweep also exposed
+> and fixed a latent firmware bug: a missing trailing stuff bit when
+> the CRC sequence ends in a run of 5. CAN remains TX-only (no
+> receiver) and has not run on the Zybo (no transceiver/peer in the
+> harness). The October report below is kept as the historical record
+> of the DLC<=2 design.
 Status: PROVEN — golden PASS + RTL co-sim PASS (both scenarios)
 Plan:
 - [x] can.asm (255/256 words, DLC cap 2 — see header for rationale)

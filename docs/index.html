@@ -118,7 +118,7 @@
     <tr><td>JTAG</td><td>169 words; wire-walked TAP; IDCODE 0x1BA00477 decoded from the wire</td><td class="ok">Proven</td></tr>
     <tr><td>SWD</td><td>111 words; IDCODE 0x2BA01477, correct parity, zero contention</td><td class="ok">Proven</td></tr>
     <tr><td>PS/2</td><td>216 words; both directions; corrupted-parity frame correctly flagged</td><td class="ok">Proven</td></tr>
-    <tr><td>CAN 2.0A @ 1 Mb/s</td><td>255 words; TX + ACK + arbitration loss; wire CRC 0x33ea recomputed</td><td class="ok">Proven, DLC &le; 2</td></tr>
+    <tr><td>CAN 2.0A @ 1 Mb/s</td><td>294 words; TX DLC 0&ndash;8 streamed from data RAM + ACK + arbitration loss; wire CRCs recomputed (DLC2 0x33ea, DLC8 0x52f3)</td><td class="ok">Proven (sim + co-sim), TX-only</td></tr>
     <tr><td>USB low-speed TX</td><td>243 words; SETUP + DATA0; CRC5/CRC16 residues exact per an independent decoder</td><td class="ok">Proven</td></tr>
     <tr><td>USB low-speed RX</td><td>63-word standalone loop decodes 7/7 packet types (golden model only)</td><td>Partial — loop proven, not integrated</td></tr>
     <tr><td>USB merged TX+RX</td><td><strong>299-word</strong> single image on the 512 build; 301-word variant on Zybo</td><td class="ok">Proven (sim + co-sim + Zybo)</td></tr>
@@ -340,8 +340,11 @@ cmd_have:
   <strong>no unhandled chip-functionality bug remains</strong>; the functionality-affecting list is
   exactly: the slow-corner timing guidance, the T17 decision item, and the limits below.</p>
   <ul>
-    <li><strong>CAN DLC &le; 2.</strong> No data RAM; all 16 GPRs allocated mid-frame. DLC &gt; 2
-    arguments are consumed/discarded, PUSH 0xFFFF. IMEM-512 does not lift the cap; redesign out of scope.</li>
+    <li><strong>CAN is TX-only, no hardware peer yet.</strong> Full DLC 0&ndash;8 TX is proven
+    (payload streamed from data RAM; every cell exactly 50 cycles). No CAN receiver in the
+    shipped firmware, and CAN has not run on the Zybo (no transceiver/peer in the harness) &mdash;
+    evidence is golden-model + RTL co-sim with an independent wire decoder. DLC &gt; 8 arguments
+    are consumed/discarded, PUSH 0xFFFF.</li>
     <li><strong>UART TX host starvation blocks.</strong> No timeout, no 0xFFFD abort on this path
     (the abort is a safety net for pulls that bypass the RXNE wait, which normal operation never does).
     Recovery: supply the missing word, or host reset/reload. Firmware-demo limitation, not a PE bug.</li>
