@@ -162,7 +162,70 @@ def check_dali():
             f"(1=low->high, 0=high->low) MSB first, Te measured {frame_te:.1f} cyc "
             f"(theory 20833, bit 41667 cyc = 1200 baud), stop >=4Te idle, cycles={cyc}")
 
-CHECKS = {"modbus": check_modbus, "dali": check_dali}
+
+# --------------------------------------------------------------------------
+class QspiPeer:
+    """Quad flash model: counts CLK rises under CS#; after 32 cmd/addr
+    clocks + 8 dummy, presents data nibbles on CLK falling edges
+    (IO0=pin3, IO1=pin4, IO2=pin0, IO3=pin1)."""
+    DATA = [0xA5, 0x3C, 0xF0, 0x0F]
+    def __init__(self):
+        self.prev_clk, self.prev_cs = 0, 1
+        self.rises, self.nib_idx = 0, 0
+        self.nibbles = [n for b in self.DATA for n in (b >> 4, b & 0xF)]
+    def __call__(self, sim):
+        clk = (sim.pin_drv >> 2) & 1 if (sim.pdir >> 2) & 1 else 0
+        cs = (sim.pin_drv >> 5) & 1 if (sim.pdir >> 5) & 1 else 1
+        if cs:
+            self.rises, self.nib_idx = 0, 0
+            sim.peer_drv = {}
+        else:
+            if clk and not self.prev_clk:
+                self.rises += 1
+            if self.prev_clk and not clk:  # falling: present next nibble
+                if self.rises >= 40 and self.nib_idx < 8:
+                    n = self.nibbles[self.nib_idx]
+                    self.nib_idx += 1
+                    sim.peer_drv = {3: n & 1, 4: (n >> 1) & 1,
+                                    0: (n >> 2) & 1, 1: (n >> 3) & 1}
+                elif self.rises >= 48:
+                    sim.peer_drv = {}
+        self.prev_clk, self.prev_cs = clk, cs
+PEERS["qspi"] = QspiPeer
+
+def clk_rises(wave, clk_pin):
+    w = pin(wave, clk_pin)
+    return [c for c, v in edges(w) if v == 1]
+
+def check_qspi():
+    wave, tx, cyc = run_wave("qspi")
+    rises = clk_rises(wave, 2)
+    assert len(rises) == 48, f"CLK rises {len(rises)} != 48 (32 cmd/addr + 8 dummy + 8 quad)"
+    assert all((wave[c] >> 5) & 1 == 0 for c in rises), "CLK rise while CS# high"
+    cs_low = [(s, w) for s, w in pulses(pin(wave, 5), 0) if w > 1000]
+    assert len(cs_low) == 1, f"CS# low segments {cs_low}"
+    assert cs_low[0][0] < rises[0] and cs_low[0][0] + cs_low[0][1] > rises[-1]
+    io0 = [ (wave[c] >> 3) & 1 for c in rises[:32] ]
+    cmd_addr = [int("".join(map(str, io0[i:i+8])), 2) for i in range(0, 32, 8)]
+    assert cmd_addr == [0x6B, 0x00, 0x10, 0x00], [hex(b) for b in cmd_addr]
+    def nibble(c):
+        v = wave[c]
+        return ((v >> 3) & 1) | (((v >> 4) & 1) << 1) | ((v & 1) << 2) | (((v >> 1) & 1) << 3)
+    dummy = [nibble(c) for c in rises[32:40]]
+    assert dummy == [0] * 8, f"dummy nibbles driven {dummy}"
+    nibs = [nibble(c) for c in rises[40:48]]
+    data = [(nibs[i] << 4) | nibs[i+1] for i in range(0, 8, 2)]
+    assert data == QspiPeer.DATA, [hex(b) for b in data]
+    periods = [rises[i+1] - rises[i] for i in range(47)]
+    assert all(75 <= p <= 120 for p in periods), f"CLK periods {sorted(set(periods))}"
+    assert tx == QspiPeer.DATA + [0x5152, 0x5154], [hex(t) for t in tx]
+    med = sorted(periods)[len(periods)//2]
+    return (f"0x6B + addr 001000 1-bit on IO0, 8 dummy, quad data "
+            f"{[hex(b) for b in data]} (IO0=pin3 IO1=pin4 IO2=pin0 IO3=pin1), "
+            f"48 CLK rises under one CS# segment, CLK period median {med} cyc "
+            f"(~{50_000_000/med/1000:.0f} kHz), cycles={cyc}")
+
+CHECKS = {"modbus": check_modbus, "dali": check_dali, "qspi": check_qspi}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)
     ok = True
