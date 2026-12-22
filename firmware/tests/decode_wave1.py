@@ -274,6 +274,26 @@ def check_wiegand():
             f"pulse low 2500 cyc (50us), interval 12500 cyc (250us) "
             f"max dev {max(abs(iv-12500) for iv in intervals)}, cycles={cyc}")
 
+# ---------------------------------------------------------------- hx711
+def check_hx711():
+    wave, tx, cyc = run_wave("hx711")
+    sck, dout = pin_wave(wave, 0), pin_wave(wave, 1)
+    hi = [(s, wd) for s, wd in pulses(sck, 1) if wd >= 10]
+    assert len(hi) == 25, f"SCK pulses {len(hi)} (24 data + 1 gain)"
+    assert set(wd for _, wd in hi) == {50}, sorted(set(wd for _, wd in hi))
+    lows = [hi[i + 1][0] - (hi[i][0] + hi[i][1]) for i in range(24)]
+    assert set(lows) <= {50, 52, 55}, sorted(set(lows))
+    bits = [dout[s + 25] for s, _ in hi[:24]]
+    value = int("".join(map(str, bits)), 2)
+    assert value == 0x0ABCDE, hex(value)
+    # DOUT was low (ready) before first SCK rise, high after gain pulse
+    assert dout[hi[0][0] - 5] == 0
+    assert dout[hi[24][0] + 25] == 1
+    assert tx == [0x0A, 0xBC, 0xDE, 0x4858, 0x4859], tx
+    return (f"value 0x0ABCDE MSB-first, 25 SCK pulses high 50 cyc (1us), "
+            f"low {sorted(set(lows))} cyc, ready-wait + gain pulse ok, "
+            f"cycles={cyc}")
+
 # ---------------------------------------------------------------- registry
 CHECKS = {n[6:]: f for n, f in sorted(globals().items())
           if n.startswith("check_") and callable(f)}
