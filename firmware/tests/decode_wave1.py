@@ -294,6 +294,37 @@ def check_hx711():
             f"low {sorted(set(lows))} cyc, ready-wait + gain pulse ok, "
             f"cycles={cyc}")
 
+# ---------------------------------------------------------------- quadrature
+def check_quadrature():
+    wave, tx, cyc = run_wave("quadrature")
+    a, b = pin_wave(wave, 1), pin_wave(wave, 2)
+    states = []
+    prev = (a[0], b[0])
+    trans_cycles = []
+    for i in range(len(wave)):
+        cur = (a[i], b[i])
+        if cur != prev:
+            states.append(cur)
+            trans_cycles.append(i)
+            prev = cur
+    assert len(states) == 48, f"transitions {len(states)}"
+    intervals = [trans_cycles[i + 1] - trans_cycles[i] for i in range(47)]
+    assert set(intervals) == {200}, sorted(set(intervals))
+    # Gray validity + direction from phase sequence
+    def phase(s):
+        v = (s[1] << 1) | s[0]
+        return v ^ (v >> 1)
+    seq = [(0, 0)] + states
+    deltas = [(phase(seq[i + 1]) - phase(seq[i])) & 3 for i in range(48)]
+    assert set(deltas) <= {1, 3}, deltas
+    assert deltas[:32] == [1] * 32, "first 32 must be CW"
+    assert deltas[32:] == [3] * 16, "last 16 must be CCW"
+    net = sum(1 if d == 1 else -1 for d in deltas)
+    assert net == 16
+    assert tx == [16, 48, 0x5144, 0x5145], tx
+    return (f"48 Gray transitions every 200 cyc, 32 CW + 16 CCW "
+            f"(8 detents CW, 4 CCW), net +16, TX matches, cycles={cyc}")
+
 # ---------------------------------------------------------------- registry
 CHECKS = {n[6:]: f for n, f in sorted(globals().items())
           if n.startswith("check_") and callable(f)}
