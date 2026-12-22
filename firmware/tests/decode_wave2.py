@@ -1,0 +1,137 @@
+"""Wire decoders for Wave-2 bus/industrial protocol proof firmware.
+
+Runs each firmware image in the ISA golden model (sim.py), captures ALL
+pins every core tick, attaches a peer model where the protocol needs one
+(SPI/I2C/QSPI slaves), and decodes the protocol from the waveform --
+values and timing checked against spec, not against firmware intent.
+Usage: python3 firmware/tests/decode_wave2.py [proto ...]
+"""
+import os, sys
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "firmware", "tools"))
+from sim import Sim
+from record_cosim import load_hex
+
+# --------------------------------------------------------------------------
+# peer models: callable(sim) run each tick before pin resolution; sees
+# sim.pin_drv / sim.pdir / sim.cycle, sets sim.peer_drv {pin: 0/1/None}.
+# Filled in per protocol below; PEERS maps proto -> factory() -> callable.
+# --------------------------------------------------------------------------
+PEERS = {}
+
+def run_wave(proto, max_cycles=5_000_000):
+    words = load_hex(os.path.join(ROOT, "test", "cosim", "hex", proto + ".hex"))
+    sim = Sim(list(words))
+    sim.rx_fifo = [0x00FF]
+    sim.peer_drv = {}
+    sim.pins_peer = PEERS[proto]() if proto in PEERS else None
+    wave = []
+    orig = sim._tick_delay
+    def hooked():
+        orig()
+        wave.append(sim.pins_phys & 0xFF)
+    sim._tick_delay = hooked
+    n = 0
+    while not sim.halted and n < max_cycles:
+        n += sim.step()
+    assert sim.halted, f"{proto}: did not halt after {n} cycles"
+    return wave, sim.host_pop_tx_words(), len(wave)
+
+def pin(wave, p):
+    return [(v >> p) & 1 for v in wave]
+
+def edges(w, level=None):
+    """(cycle, new_level) for transitions in a 0/1 list."""
+    out = []
+    prev = w[0]
+    for i, v in enumerate(w):
+        if v != prev:
+            if level is None or v == level:
+                out.append((i, v))
+            prev = v
+    return out
+
+def pulses(w, level):
+    """(start, width) of runs at level."""
+    out, start = [], None
+    for i, v in enumerate(w):
+        if v == level and start is None:
+            start = i
+        elif v != level and start is not None:
+            out.append((start, i - start)); start = None
+    if start is not None:
+        out.append((start, len(w) - start))
+    return out
+
+def level_at(w, c):
+    return w[min(c, len(w) - 1)]
+
+def uart_decode(w, start_edge, bit_cycles, nbytes):
+    """Decode 8N1 LSB-first bytes; start_edge = first start-bit cycle.
+    Returns (bytes, list_of_start_edges). Samples mid-bit, re-syncs each
+    byte to its start falling edge."""
+    out, starts = [], []
+    c = start_edge
+    for _ in range(nbytes):
+        starts.append(c)
+        assert level_at(w, c + bit_cycles // 2) == 0, "start bit not low"
+        byte = 0
+        for k in range(8):
+            byte |= level_at(w, c + bit_cycles + bit_cycles // 2 + k * bit_cycles) << k
+        assert level_at(w, c + 9 * bit_cycles + bit_cycles // 2) == 1, "stop bit not high"
+        out.append(byte)
+        # next start: first falling edge at/after mid stop bit
+        j = c + 9 * bit_cycles + bit_cycles // 2
+        while j < len(w) - 1 and not (w[j] == 1 and w[j + 1] == 0):
+            j += 1
+        c = j + 1
+    return out, starts
+
+def crc16_modbus(data):
+    crc = 0xFFFF
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+    return crc
+
+# --------------------------------------------------------------------------
+def check_modbus():
+    wave, tx, cyc = run_wave("modbus")
+    w = pin(wave, 0)
+    # first start-bit falling edge
+    j = 10
+    while not (w[j] == 1 and w[j + 1] == 0):
+        j += 1
+    first = j + 1
+    # silent gap before: idle-high run ending at first start
+    pre = pulses(w[:first], 1)[-1][1]
+    assert pre >= 91140, f"pre-frame silent gap {pre} < 91140 (3.5 chars)"
+    byts, starts = uart_decode(w, first, 2604, 8)
+    data, crc_rx = byts[:6], byts[6] | (byts[7] << 8)
+    assert data == [0x11, 0x03, 0x00, 0x6B, 0x00, 0x03], [hex(b) for b in data]
+    crc = crc16_modbus(data)
+    assert crc_rx == crc, f"CRC on wire {crc_rx:04X} != computed {crc:04X}"
+    pitches = [starts[i + 1] - starts[i] for i in range(7)]
+    assert all(26040 <= p <= 26120 for p in pitches), f"byte pitches {pitches}"
+    # trailing silent gap: idle high from end of last stop bit
+    frame_end = starts[-1] + 10 * 2604
+    assert all(v == 1 for v in w[frame_end:frame_end + 91140]), "trailing gap < 3.5 chars"
+    assert tx == [crc, 0x4D42, 0x4D44], [hex(t) for t in tx]
+    baud = 50_000_000 / 2604
+    return (f"frame 11 03 00 6B 00 03 + CRC {crc:04X} (lo first) verified, "
+            f"bit 2604 cyc = {baud:.1f} baud (theory 19200, 2604.17 cyc), "
+            f"byte pitches {pitches}, silent gaps pre={pre} post>=91140 cyc "
+            f"(>=3.5 chars), cycles={cyc}")
+
+CHECKS = {"modbus": check_modbus}
+if __name__ == "__main__":
+    names = sys.argv[1:] or list(CHECKS)
+    ok = True
+    for n in names:
+        try:
+            print(f"[PASS] {n}: {CHECKS[n]()}")
+        except AssertionError as e:
+            ok = False
+            print(f"[FAIL] {n}: {e}")
+    sys.exit(0 if ok else 1)
