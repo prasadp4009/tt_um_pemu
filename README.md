@@ -489,16 +489,20 @@ timing guidance above, the T17 decision item below, and these limits.
   special-register value. EDGE and PATTERN modes are unaffected (they
   use masks). Trace entries saturate at 204 and never wrap; TRACE_WM is
   sticky and cleared only by OBS_CLR.
-- **Observer hardware capture is the remaining score item, not a chip
-  bug.** The Observer works in sim and co-sim (bench `tb_observer`, 35
-  checks), but **no hardware trace-SRAM capture has ever been
-  demonstrated**: the programmed Zybo harness has no RD_TRACE path
-  (its loader implements LOAD / VERIFY / GO / TRANSFER / RD_TXFIFO
-  only). The silicon path exists (host command 0x07 RD_TRACE, firmware
-  Observer configuration via MSR), but using it on the board needs a
-  scoped harness build (Observer-configuring firmware + loader-FSM
-  extension + rebuild + validation). It is stated plainly here so no
-  reader mistakes a sim trace for a board capture.
+- **Observer hardware capture is proven on FPGA** (2026-12-22,
+  `dev/observer-capture`): `firmware/observer` (89 words) runs SPI
+  0xA53C with the Observer off, then on (EDGE both edges on
+  CS#/SCLK/MOSI), then a UART 0x55 byte (EDGE pin0), and halts; the
+  Zybo loader (`OBSERVER_MODE`) dumps trace SRAM via RD_TRACE
+  (cmd 0x07) and checks in fabric: 54 entries (44 SPI + 10 UART),
+  timestamps monotonic, CS# fall -> 16 SCLK rises with MOSI=0xA53C
+  reconstructed from trace pins -> CS# rise exactly at entry 44,
+  10 UART edges, and SPI cycle delta identical with Observer off vs
+  on (non-intrusion). Milestones 0x7fff, signature 0xf22e4fa3,
+  bit-identical in RTL sim (`fpga/tb_observer.v`) and on the Zybo
+  at 50 MHz. Caveat: uio loopback harness (driven pins self-read);
+  no external slave/UART peer — the capture path, trace SRAM, and
+  RD_TRACE readout are what is proven.
 - **USB class demo / 10BASE-T.** The USB enumeration + EP0 control
   stack is proven (506 words, sim + co-sim + FPGA enumeration vs a
   fabric host peer; not PC enumeration — no analog transceiver, D−

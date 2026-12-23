@@ -1,0 +1,89 @@
+   0  pdir 0x01
+   1  pmask 0xFF
+   2  pset 0x01, d=4
+   3  pget r15
+   4  pmask 0x2D
+   5  pset 0x21
+   6  pdir 0x2D
+   7  xor r0, r0, r0
+   8  ldi r9, 4
+   9  mrs r10, CYCLES_LO
+  10  call spi_xfer
+  11  mrs r11, CYCLES_LO
+  12  sub r11, r11, r10
+  13  ldi r6, 0x2C
+  14  msr r6, EDGE_MASK
+  15  ldi r6, 0xF0
+  16  msr r6, EDGE_CFG0
+  17  ldi r6, 0x0C
+  18  msr r6, EDGE_CFG1
+  19  ldi r6, 0x00
+  20  add r6, r6, r15
+  21  msr r6, TRIG_MODE
+  22  ldi r6, 0x04
+  23  add r6, r6, r15
+  24  msr r6, OBS_CTL
+  25  mrs r10, CYCLES_LO
+  26  call spi_xfer
+  27  mrs r12, CYCLES_LO
+  28  sub r12, r12, r10
+  29  sleep 20
+  30  mrs r8, OBS_PTR
+  31  ldi r6, 0x02
+  32  sub r6, r6, r15
+  33  msr r6, EDGE_MASK
+  34  ldi r6, 0x02
+  35  add r6, r6, r15
+  36  msr r6, EDGE_CFG0
+  37  pset 0x20
+  38  sleep 432
+  39  pset 0x21
+  40  sleep 432
+  41  pset 0x20
+  42  sleep 432
+  43  pset 0x21
+  44  sleep 432
+  45  pset 0x20
+  46  sleep 432
+  47  pset 0x21
+  48  sleep 432
+  49  pset 0x20
+  50  sleep 432
+  51  pset 0x21
+  52  sleep 432
+  53  pset 0x20
+  54  sleep 432
+  55  pset 0x21
+  56  sleep 432
+  57  sleep 20
+  58  ldi r6, 0x00
+  59  msr r6, OBS_CTL
+  60  mrs r7, OBS_PTR
+  61  push r11
+  62  push r12
+  63  push r8
+  64  push r7
+  65  ldi r6, 0x0B5E
+  66  push r6
+  67  evt 0
+  68  hlt 
+  69  ldi r4, 0xA53C
+  70  ldi r7, 16
+  71  pset 0x01
+  72  shl r4, r4, r15
+  73  jmp mbit1, c
+  74  ldi r1, 0x00
+  75  add r1, r1, r15
+  76  jmp mbitx
+  77  ldi r1, 0x0A
+  78  sub r1, r1, r15
+  79  jmp mbitx
+  80  psetr r1
+  81  sleep 16
+  82  or r2, r1, r9
+  83  psetr r2
+  84  sleep 20
+  85  psetr r1
+  86  djnz r7, bit_loop
+  87  pset 0x21
+  88  ret 
