@@ -50,6 +50,13 @@ low-speed — is firmware written against those two primitives plus
 cycle-counted `SLEEP` timing. The same die, reloaded with a different
 image, speaks a different protocol.
 
+**Master list of everything proven, with code:**
+[`docs/PROVEN_PROTOCOLS.md`](docs/PROVEN_PROTOCOLS.md) — 13 protocols
+on main, the USB device stack on `dev/usb-stack`, and 25 more from
+the 2026-12-22 expansion waves (IR, DShot, SENT, Modbus, DALI, QSPI,
+I2S, SMBus, SD-SPI, SBUS, CRSF, radio-chip control, …), each with
+firmware, wire decoder, and cycle-exact co-sim evidence.
+
 ## Architecture
 
 ![System architecture](docs/assets/diagram-architecture.svg)

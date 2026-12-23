@@ -7,6 +7,9 @@ low-speed USB, 10 Mbit Ethernet; other interesting JTAG, SWD, PS/2, CAN.
 Judging: unique functionality + novel design/verification; flexibility
 over protocol count; concurrent/dual roles a plus.
 
+Master index of everything proven (incl. the 2026-12-22 expansion
+waves): [`PROVEN_PROTOCOLS.md`](PROVEN_PROTOCOLS.md).
+
 ## 1. Coverage audit vs the competition page
 
 | Protocol | Page tier | Status | Image | Co-sim cycles | Proof level |
