@@ -415,7 +415,31 @@ def check_hd44780():
             f"{falls[2]-falls[1]} (>=100us), clear {falls[12]-falls[11]} "
             f"(>=1.52ms), cycles={cyc}")
 
-CHECKS = {"modbus": check_modbus, "dali": check_dali, "qspi": check_qspi, "i2s": check_i2s, "smbus": check_smbus, "hd44780": check_hd44780}
+def check_apa102():
+    wave, tx, cyc = run_wave("apa102")
+    rises = clk_rises(wave, 2)  # CLK pin2, DATA pin3
+    assert len(rises) == 192, f"CLK rises {len(rises)} != 192 (24 bytes)"
+    bits = [(wave[c] >> 3) & 1 for c in rises]
+    byts = [int("".join(map(str, bits[i:i+8])), 2) for i in range(0, 192, 8)]
+    expect = ([0x00]*4 +
+              [0xFF,0x00,0x00,0xFF, 0xF0,0xFF,0x00,0x00,
+               0xE8,0x00,0xFF,0x00, 0xFF,0x12,0x34,0x56] +
+              [0xFF]*4)
+    assert byts == expect, [hex(b) for b in byts]
+    for i in range(4):  # LED frame header 111 + brightness
+        assert byts[4+4*i] >> 5 == 0b111, f"LED{i} header {byts[4+4*i]:08b}"
+    periods = [rises[i+1]-rises[i] for i in range(191)]
+    intra = [p_ for i, p_ in enumerate(periods) if (i+1) % 8 != 0]
+    assert set(intra) == {10}, f"intra-byte CLK periods {sorted(set(intra))}"
+    widths = [w for _, w in pulses(pin(wave, 2), 1) if w > 0]
+    assert all(w >= 2 for w in widths), f"CLK high widths {sorted(set(widths))}"
+    assert tx == [4, 0x4150, 0x4152], [hex(t) for t in tx]
+    return (f"start 32x0, 4 LED frames (111+bright, B,G,R): "
+            f"FF0000FF F0FF0000 E800FF00 FF123456, end 32x1 "
+            f"(>=n/2=2 clocks), CLK period 10 cyc intra-byte = 5 MHz, "
+            f"DATA sampled on rising CLK, cycles={cyc}")
+
+CHECKS = {"modbus": check_modbus, "dali": check_dali, "qspi": check_qspi, "i2s": check_i2s, "smbus": check_smbus, "hd44780": check_hd44780, "apa102": check_apa102}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)
     ok = True
