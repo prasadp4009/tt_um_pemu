@@ -390,7 +390,32 @@ def check_smbus():
             f"CRC-8/0x07 verified both ways + firmware pec_ok=1, "
             f"SCL period median {med} cyc ({50_000_000/med/1000:.0f} kHz), cycles={cyc}")
 
-CHECKS = {"modbus": check_modbus, "dali": check_dali, "qspi": check_qspi, "i2s": check_i2s, "smbus": check_smbus}
+def check_hd44780():
+    wave, tx, cyc = run_wave("hd44780", max_cycles=3_000_000)
+    e = pin(wave, 1)
+    falls = [c for c, v in edges(e) if v == 0]
+    nibs = [((wave[c] >> 2) & 0xF, wave[c] & 1) for c in falls]  # (D7..D4, RS)
+    expect = [(3,0),(3,0),(3,0),(2,0),          # init by instruction -> 4-bit
+              (2,0),(8,0),(0,0),(0xC,0),(0,0),(6,0),(0,0),(1,0),
+              (4,1),(8,1),(6,1),(9,1)]          # "Hi" RS=1
+    assert nibs == expect, f"nibbles {nibs}"
+    widths = [w for s_, w in pulses(e, 1) if w > 5]
+    assert len(widths) == 16 and all(23 <= w <= 100 for w in widths),         f"E high widths {widths} (spec >=450ns = 23 cyc)"
+    assert falls[0] >= 750_000, f"first nibble at {falls[0]} < 15ms power-on wait"
+    assert falls[1] - falls[0] >= 205_000, f"init wait1 {falls[1]-falls[0]} < 4.1ms"
+    assert falls[2] - falls[1] >= 5_000, f"init wait2 {falls[2]-falls[1]} < 100us"
+    assert falls[3] - falls[2] >= 5_000, f"init wait3 {falls[3]-falls[2]} < 100us"
+    assert falls[12] - falls[11] >= 76_000, f"clear wait {falls[12]-falls[11]} < 1.52ms"
+    for a, b in ((5,6),(7,8),(9,10),(13,14)):
+        assert falls[b] - falls[a] >= 1_900, f"byte exec gap {falls[b]-falls[a]}"
+    assert tx == [0x4869, 0x4844, 0x4846], [hex(t) for t in tx]
+    return (f"init 3,3,3,2 then 28 0C 06 01, data 48 69 'Hi' RS=1, "
+            f"E pulse {widths[0]} cyc (~1us, spec >=450ns), waits "
+            f"power-on {falls[0]} cyc (>=15ms), {falls[1]-falls[0]} (>=4.1ms), "
+            f"{falls[2]-falls[1]} (>=100us), clear {falls[12]-falls[11]} "
+            f"(>=1.52ms), cycles={cyc}")
+
+CHECKS = {"modbus": check_modbus, "dali": check_dali, "qspi": check_qspi, "i2s": check_i2s, "smbus": check_smbus, "hd44780": check_hd44780}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)
     ok = True
