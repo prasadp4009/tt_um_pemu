@@ -439,7 +439,161 @@ def check_apa102():
             f"(>=n/2=2 clocks), CLK period 10 cyc intra-byte = 5 MHz, "
             f"DATA sampled on rising CLK, cycles={cyc}")
 
-CHECKS = {"modbus": check_modbus, "dali": check_dali, "qspi": check_qspi, "i2s": check_i2s, "smbus": check_smbus, "hd44780": check_hd44780, "apa102": check_apa102}
+# --------------------------------------------------------------------------
+class SpiSlavePeer:
+    """Mode-0 SPI slave engine: samples MOSI (pin3) on SCLK (pin2)
+    rising edges under CS# (pin5) low, presents MISO (pin4) bits on
+    falling edges / CS# fall. Subclass response_for(mosi_bytes) is
+    called at each completed MOSI byte and may return MISO bytes to
+    queue for the following byte slots."""
+    def __init__(self):
+        self.prev_clk, self.prev_cs = 0, 1
+        self.bit_cnt, self.shift, self.mosi = 0, 0, []
+        self.queue, self.miso_byte, self.miso_idx = [], 0xFF, 0
+    def response_for(self, mosi):
+        return None
+    def _drive(self, sim):
+        sim.peer_drv = {4: (self.miso_byte >> (7 - self.miso_idx)) & 1}
+    def __call__(self, sim):
+        clk = (sim.pin_drv >> 2) & 1 if (sim.pdir >> 2) & 1 else 0
+        cs = (sim.pin_drv >> 5) & 1 if (sim.pdir >> 5) & 1 else 1
+        mosi = (sim.pin_drv >> 3) & 1
+        if cs and not self.prev_cs:
+            sim.peer_drv = {}
+        elif not cs and self.prev_cs:
+            self.bit_cnt, self.shift, self.mosi = 0, 0, []
+            self.queue, self.miso_byte, self.miso_idx = [], 0xFF, 0
+            self._drive(sim)
+        elif not cs:
+            if clk and not self.prev_clk:
+                self.shift = ((self.shift << 1) | mosi) & 0xFF
+                self.bit_cnt += 1
+                if self.bit_cnt == 8:
+                    self.mosi.append(self.shift)
+                    self.bit_cnt, self.shift = 0, 0
+                    resp = self.response_for(list(self.mosi))
+                    if resp:
+                        self.queue.extend(resp)
+            if self.prev_clk and not clk:
+                self.miso_idx += 1
+                if self.miso_idx == 8:
+                    self.miso_idx = 0
+                    self.miso_byte = self.queue.pop(0) if self.queue else 0xFF
+                self._drive(sim)
+        self.prev_clk, self.prev_cs = clk, cs
+
+def spi_segments(wave):
+    """[(cs_level, mosi_bytes, miso_bytes, rises)] grouped by CS# at
+    each SCLK rising edge (MOSI pin3, MISO pin4 sampled at rise)."""
+    rises = clk_rises(wave, 2)
+    segs = []
+    for c in rises:
+        cs = (wave[c] >> 5) & 1
+        if not segs or segs[-1][0] != cs:
+            segs.append([cs, [], []])
+        segs[-1][1].append((wave[c] >> 3) & 1)
+        segs[-1][2].append((wave[c] >> 4) & 1)
+    out = []
+    for cs, mosi_bits, miso_bits in segs:
+        def to_bytes(bits):
+            return [int("".join(map(str, bits[i:i+8])), 2)
+                    for i in range(0, len(bits) - 7, 8)]
+        out.append((cs, to_bytes(mosi_bits), to_bytes(miso_bits), len(mosi_bits)))
+    return out, rises
+
+class SdPeer(SpiSlavePeer):
+    """SD card in SPI mode: CMD0->01, CMD8->01+R7, CMD55->01,
+    ACMD41->01 first then 00. One 0xFF delay byte before R1."""
+    def __init__(self):
+        super().__init__()
+        self.acmd_count = 0
+    def response_for(self, mosi):
+        if len(mosi) != 6:
+            return None
+        cmd = mosi[0]
+        if cmd == 0x40:
+            return [0xFF, 0x01]
+        if cmd == 0x48:
+            return [0xFF, 0x01, 0x00, 0x00, 0x01, 0xAA]
+        if cmd == 0x77:
+            return [0xFF, 0x01]
+        if cmd == 0x69:
+            self.acmd_count += 1
+            return [0xFF, 0x01 if self.acmd_count == 1 else 0x00]
+        return [0xFF, 0xFF]
+PEERS["sdspi"] = SdPeer
+
+def crc7_sd(data):
+    crc = 0
+    for b in data:
+        for k in range(7, -1, -1):
+            bit = (b >> k) & 1
+            crc = ((crc << 1) ^ (0x09 if ((crc >> 6) ^ bit) & 1 else 0)) & 0x7F
+    return (crc << 1) | 1
+
+def check_sdspi():
+    wave, tx, cyc = run_wave("sdspi")
+    segs, rises = spi_segments(wave)
+    low = [(m, r) for cs, m, r, n in segs if cs == 0]
+    high_clocks = [n for cs, m, r, n in segs if cs == 1]
+    assert high_clocks[0] >= 74, f"init clocks CS# high {high_clocks[0]} < 74"
+    expect_mosi = [
+        [0x40,0,0,0,0,0x95,0xFF,0xFF],
+        [0x48,0,0,0x01,0xAA,0x87,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF],
+        [0x77,0,0,0,0,0x65,0xFF,0xFF],
+        [0x69,0x40,0,0,0,0x77,0xFF,0xFF],
+        [0x77,0,0,0,0,0x65,0xFF,0xFF],
+        [0x69,0x40,0,0,0,0x77,0xFF,0xFF],
+    ]
+    expect_miso = [
+        [0xFF]*7 + [0x01],
+        [0xFF]*7 + [0x01,0x00,0x00,0x01,0xAA],
+        [0xFF]*7 + [0x01],
+        [0xFF]*7 + [0x01],
+        [0xFF]*7 + [0x01],
+        [0xFF]*7 + [0x00],
+    ]
+    assert [m for m, r in low] == expect_mosi, [[hex(b) for b in m] for m, r in low]
+    assert [r for m, r in low] == expect_miso, [[hex(b) for b in r] for m, r in low]
+    for m, r in low:  # CRC7 byte correct on every command frame
+        assert crc7_sd(m[:5]) == m[5], f"CRC7 for {m[:5]}: {crc7_sd(m[:5]):02X} != {m[5]:02X}"
+    periods = [rises[i+1]-rises[i] for i in range(len(rises)-1)
+               if rises[i+1]-rises[i] < 1000]
+    med = sorted(periods)[len(periods)//2]
+    assert med >= 125, f"SCLK period {med} < 125 cyc (>400kHz init limit)"
+    assert tx == [0x01,0x01,0x00,0x00,0x01,0xAA,2,0x00,0x5344,0x5346],         [hex(t) for t in tx]
+    return (f"{high_clocks[0]} init clocks CS# high, CMD0 R1=01, CMD8 R1=01 "
+            f"R7=000001AA, CMD55+ACMD41(HCS) x2 R1 01->00, CRC7 verified "
+            f"on all frames (95/87/65/77), SCLK period median {med} cyc "
+            f"({50_000_000/med/1000:.0f} kHz <= 400 kHz), cycles={cyc}")
+
+class SpiFlashPeer(SpiSlavePeer):
+    """SPI NOR flash: 0x9F -> EF 40 18; 0x03 addr -> DE AD BE EF."""
+    def response_for(self, mosi):
+        if len(mosi) == 1 and mosi[0] == 0x9F:
+            return [0xEF, 0x40, 0x18]
+        if len(mosi) == 1 and mosi[0] == 0x03:
+            return [0xFF, 0xFF, 0xFF, 0xDE, 0xAD, 0xBE, 0xEF]
+        return None
+PEERS["spiflash"] = SpiFlashPeer
+
+def check_spiflash():
+    wave, tx, cyc = run_wave("spiflash")
+    segs, rises = spi_segments(wave)
+    low = [(m, r) for cs, m, r, n in segs if cs == 0]
+    assert low == [([0x9F,0xFF,0xFF,0xFF], [0xFF,0xEF,0x40,0x18]),
+                   ([0x03,0x00,0x10,0x00,0xFF,0xFF,0xFF,0xFF],
+                    [0xFF,0xFF,0xFF,0xFF,0xDE,0xAD,0xBE,0xEF])], low
+    periods = [rises[i+1]-rises[i] for i in range(len(rises)-1)
+               if rises[i+1]-rises[i] < 100]
+    med = sorted(periods)[len(periods)//2]
+    assert 12 <= med <= 20, f"SCLK period median {med}"
+    assert tx == [0xEF,0x40,0x18,0xDE,0xAD,0xBE,0xEF,0x5346,0x5348],         [hex(t) for t in tx]
+    return (f"JEDEC 0x9F -> EF 40 18, Read 0x03 addr 001000 -> DE AD BE EF, "
+            f"mode 0 MSB first, 2 CS# segments, SCLK period median {med} cyc "
+            f"({50_000_000/med/1e6:.1f} MHz bit-bang bound), cycles={cyc}")
+
+CHECKS = {"modbus": check_modbus, "dali": check_dali, "qspi": check_qspi, "i2s": check_i2s, "smbus": check_smbus, "hd44780": check_hd44780, "apa102": check_apa102, "sdspi": check_sdspi, "spiflash": check_spiflash}
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CHECKS)
     ok = True
