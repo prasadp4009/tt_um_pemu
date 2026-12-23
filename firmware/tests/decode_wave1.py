@@ -400,6 +400,41 @@ def check_nec():
             f"spaces 28125/84375, carrier 1316 cyc (37.99kHz) high 439, "
             f"cycles={cyc}")
 
+# ---------------------------------------------------------------- rc5
+def check_rc5():
+    wave, tx, cyc = run_wave("rc5")
+    w = pin_wave(wave, 0)
+    hi = [(s, wd) for s, wd in pulses(w, 1) if wd >= 100]
+    assert set(wd for _, wd in hi) == {347}, sorted(set(wd for _, wd in hi))
+    assert len(hi) == 14 * 32, f"carrier pulses {len(hi)}"
+    periods = [hi[i + 1][0] - hi[i][0] for i in range(len(hi) - 1)]
+    carrier = [p for p in periods if p < 3000]
+    assert set(carrier) <= {1389, 1395}, sorted(set(carrier))
+    # Manchester half-bit grid: S1=1 means first half is space, so the
+    # frame starts one half-bit (44468 cyc) before the first burst.
+    half = 44468
+    frame_start = hi[0][0] - half
+    occupied = []
+    for h in range(28):
+        lo, hi_c = frame_start + h * half, frame_start + (h + 1) * half
+        n = sum(1 for s, _ in hi if lo <= s < hi_c)
+        occupied.append(n)
+    bits = []
+    for i in range(14):
+        first, second = occupied[2 * i], occupied[2 * i + 1]
+        assert (first >= 28) != (second >= 28), (i, first, second)
+        bits.append(1 if second >= 28 else 0)
+    value = int("".join(map(str, bits)), 2)
+    assert value == 0x394C, hex(value)
+    s1, s2, toggle = bits[0], bits[1], bits[2]
+    addr = int("".join(map(str, bits[3:8])), 2)
+    cmd = int("".join(map(str, bits[8:14])), 2)
+    assert (s1, s2, toggle, addr, cmd) == (1, 1, 1, 0x05, 0x0C)
+    assert tx == [0x394C, 0x5242, 0x5243], tx
+    return (f"14 bits S1=S2=toggle=1 addr=0x05 cmd=0x0C Manchester "
+            f"(1=space+burst), half-bit 44468 cyc, bit 88936 cyc, "
+            f"carrier 1389 cyc (36.0kHz) high 347 (25%), cycles={cyc}")
+
 # ---------------------------------------------------------------- registry
 CHECKS = {n[6:]: f for n, f in sorted(globals().items())
           if n.startswith("check_") and callable(f)}
