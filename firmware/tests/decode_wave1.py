@@ -435,6 +435,23 @@ def check_rc5():
             f"(1=space+burst), half-bit 44468 cyc, bit 88936 cyc, "
             f"carrier 1389 cyc (36.0kHz) high 347 (25%), cycles={cyc}")
 
+# ---------------------------------------------------------------- servo
+def check_servo():
+    wave, tx, cyc = run_wave("servo")
+    w = pin_wave(wave, 0)
+    hi = [(s, wd) for s, wd in pulses(w, 1) if wd >= 1000]
+    assert len(hi) == 3, f"pulses {len(hi)}"
+    widths = [wd for _, wd in hi]
+    nominal = [50000, 75000, 100000]
+    for wd, nom in zip(widths, nominal):
+        assert abs(wd - nom) <= 100, f"pulse {wd} vs {nom} (1/1.5/2ms)"
+    periods = [hi[i + 1][0] - hi[i][0] for i in range(2)]
+    for p in periods:
+        assert abs(p - 1000000) <= 100, f"frame period {p} (20ms/50Hz)"
+    assert tx == [3, 0x5356, 0x5357], tx
+    return (f"3 frames period {periods} cyc (20ms, 50Hz), pulse widths "
+            f"{widths} cyc (1.0/1.5/2.0ms), cycles={cyc}")
+
 # ---------------------------------------------------------------- registry
 CHECKS = {n[6:]: f for n, f in sorted(globals().items())
           if n.startswith("check_") and callable(f)}
