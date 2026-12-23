@@ -487,10 +487,15 @@ def spi_segments(wave):
     each SCLK rising edge (MOSI pin3, MISO pin4 sampled at rise)."""
     rises = clk_rises(wave, 2)
     segs = []
+    prev_c = None
     for c in rises:
         cs = (wave[c] >> 5) & 1
-        if not segs or segs[-1][0] != cs:
+        # split on CS level change, or a CS#-high gap with no clocks
+        gap_high = prev_c is not None and any(
+            (wave[k] >> 5) & 1 for k in range(prev_c, c))
+        if not segs or segs[-1][0] != cs or (gap_high and cs == 0):
             segs.append([cs, [], []])
+        prev_c = c
         segs[-1][1].append((wave[c] >> 3) & 1)
         segs[-1][2].append((wave[c] >> 4) & 1)
     out = []
