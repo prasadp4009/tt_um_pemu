@@ -21,7 +21,7 @@ over protocol count; concurrent/dual roles a plus.
 | PS/2 | other | ✅ both dirs | 216 w | 31,831 | sim + co-sim, not FPGA |
 | CAN 2.0A 1 Mb/s | other | ✅ DLC 0–8 TX | 294 w | can8 5,928 | sim + co-sim wire-decoder proven, on `main` since 2026-12-22; TX-only, no RX; not FPGA (no transceiver/peer) |
 | 1-Wire | beyond page | ✅ | 132 w | 28,050 | FPGA + co-sim |
-| Observer trace/debug | beyond page | ✅ | — | — | differentiator; host RD_TRACE exists, Zybo harness capture path still open |
+| Observer trace/debug | beyond page | ✅ | 89 w demo | — | differentiator; **FPGA capture proven 2026-12-22** (`dev/observer-capture`): RD_TRACE dump of 54 entries (44 SPI + 10 UART), monotonic timestamps, MOSI=0xA53C reconstructed from trace, delta off==on non-intrusion, milestones 0x7fff, sig 0xf22e4fa3 sim==FPGA; uio loopback, no external peer |
 | WS2812/NeoPixel | beyond page | ✅ new | 57 w | 18,156 | co-sim + wire decoder (this branch) |
 | DMX512 | beyond page | ✅ new | 61 w | 120,046 | co-sim + wire decoder (this branch) |
 | MIDI | beyond page | ✅ new | 49 w | 96,036 | co-sim + wire decoder (this branch) |
@@ -29,8 +29,8 @@ over protocol count; concurrent/dual roles a plus.
 
 Every protocol named on the page is covered except on-chip Ethernet,
 which is excluded on physics/timing grounds, not effort. Depth gaps:
-USB class demo (HID does not fit beside the stack), CAN RX, Observer
-hardware capture.
+USB class demo (HID does not fit beside the stack), CAN RX.
+Observer hardware capture closed 2026-12-22 (see Observer row).
 
 ## 2. Candidate feasibility (20 ns grid @ 50 MHz, 512-word IMEM, 2 KiB DRAM)
 
@@ -120,6 +120,5 @@ single long wait cannot be used — host autobaud re-arms after
 ## 5. Open decisions
 
 HID class demo scope (needs ~84 words freed or a smaller stack);
-CAN RX; Observer
-hardware capture; simulator DRAM-window modeling (website JS
+CAN RX; simulator DRAM-window modeling (website JS
 simulator still doesn't model DRAM).

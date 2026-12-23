@@ -19,7 +19,7 @@ set fault [lindex $argv 1]
 set PROTO [expr {$argc >= 3 ? [lindex $argv 2] : "spi"}]
 # GENERIC_MODE builds only set the core milestones 0-9 (LOAD/VERIFY/GO/HALT);
 # the SPI pin/TXFIFO milestones 10-14 stay clear by design.
-set exp_ms [expr {($PROTO eq "spi" || $PROTO eq "usb_stack") ? 0x7FFF : 0x03FF}]
+set exp_ms [expr {($PROTO eq "spi" || $PROTO eq "usb_stack" || $PROTO eq "observer") ? 0x7FFF : 0x03FF}]
 puts "=== TT TEST ${FREQ} MHz fault=$fault proto=$PROTO ==="
 
 open_hw_manager
@@ -182,6 +182,14 @@ dec_snap snap_ee
 puts "status=0x[format %08x $status] (tt_pass=$tpass fail_code=0x[format %02x $fcode] milestones=0x[format %04x $ms])"
 puts "signature=0x[format %08x $sig]"
 
+if {$PROTO eq "observer"} {
+    set ob_ptr    [expr {($dbg1 >> 24) & 0xFF}]
+    set ob_rises  [expr {($dbg1 >> 16) & 0xFF}]
+    set ob_mosi   [expr {$dbg1 & 0xFFFF}]
+    set ob_uart   [expr {($dbg2 >> 24) & 0xFF}]
+    set ob_ptrspi [expr {($dbg2 >> 16) & 0xFF}]
+    puts "Observer trace: ptr_final=$ob_ptr ptr_after_spi=$ob_ptrspi sclk_rises=$ob_rises mosi=0x[format %04x $ob_mosi] uart_edges=$ob_uart (expect 54 / 44 / 16 / 0xa53c / 10)"
+}
 if {$PROTO eq "usb_stack"} {
     set mnames {TX_IDLE ST_PROG LOAD0 LOAD1 VF0 VF1 GO RUNNING PRELOAD HALTED USB_A USB_B USB_C USB_D USB_E}
 } else {

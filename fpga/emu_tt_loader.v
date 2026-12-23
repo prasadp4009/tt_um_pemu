@@ -36,7 +36,19 @@
 //   GO        : 09 00                       -> ACK
 //   WR_RXFIFO : 05 LEN <data>               -> ACK
 //   RD_TXFIFO : 06 01 20                    -> ACK + count + count bytes
+//   RD_TRACE  : 07 02 start count           -> ACK + ret + 5*ret + ptr
 //   0x00      : NOP (also the autobaud sync when sync_armed)
+//
+// OBSERVER_MODE (with GENERIC_MODE, PROTO=observer): firmware/observer
+// runs SPI 0xA53C with Observer off, then on (EDGE both edges CS#/SCLK/
+// MOSI), then a UART 0x55 byte (EDGE pin0), pushes {deltaA, deltaB,
+// ptr_after_spi, ptr_final, 0x0B5E} and halts. After HALTED + TX drain
+// capture, the loader dumps trace SRAM via RD_TRACE (cmd 0x07, 16
+// entries/frame, 0x00 autobaud resync after long replies) and checks in
+// fabric: ptr match, timestamps monotonic, CS# fall -> 16 SCLK rises
+// with MOSI=0xA53C -> CS# rise exactly at ptr_after_spi, 10 UART edges,
+// deltaA==deltaB (non-intrusion). Milestones 10-14 are these checks;
+// dbg1={ptr_final,sclk_rises,mosi}, dbg2={uart_edges,ptr_spi,last_ts_lo}.
 //
 // USB_STACK_MODE (with GENERIC_MODE, PROTO=usb_stack): after GO/RUNNING,
 // preload the fixed 70-halfword descriptor image over WR_RXFIFO in
@@ -361,7 +373,10 @@ module emu_tt_loader (
         T_USB_PRE_TX = 8'h36, T_USB_PRE_AK = 8'h37,
         T_USB_PEER_START = 8'h38, T_USB_PEER_WAIT = 8'h39,
         T_USB_IDLE_WAIT = 8'h3A, T_USB_SYNC = 8'h3B,
-        T_USB_HLT_TX = 8'h3C, T_USB_HLT_AK = 8'h3D;
+        T_USB_HLT_TX = 8'h3C, T_USB_HLT_AK = 8'h3D,
+        T_OB_RT_TX = 8'h40, T_OB_RT_AK = 8'h41, T_OB_RT_CNT = 8'h42,
+        T_OB_RT_RX = 8'h43, T_OB_RT_PTR = 8'h44, T_OB_SYNC = 8'h45,
+        T_OB_EVAL  = 8'h46;
 
     // milestones
     localparam M_TX_IDLE = 0,  // hp_tx idles high after reset
@@ -383,6 +398,9 @@ module emu_tt_loader (
     // bit 8 = descriptor preload complete instead of TX drain.
     localparam M_USB_A = 10, M_USB_B = 11, M_USB_C = 12,
                M_USB_D = 13, M_USB_E = 14;
+    // OBSERVER_MODE aliases: bits 10-14 = trace checks (see header).
+    localparam M_OB_PTR = 10, M_OB_MONO = 11, M_OB_SPI = 12,
+               M_OB_UART = 13, M_OB_NOINTR = 14;
 
     reg [7:0] st_r;
     assign st = st_r;
@@ -404,6 +422,17 @@ module emu_tt_loader (
     reg [7:0]  peer_fail_lat;
     wire [15:0] usb_pre_word =
         usb_preload_word(usb_pre_base + {1'b0, bcnt[7:1]} - 7'd1);
+    // OBSERVER_MODE capture/check registers
+    reg [2:0]  obs_tx_cnt;
+    reg [15:0] obs_delta_a, obs_delta_b, obs_ptr_spi, obs_ptr_fin;
+    reg        obs_magic_ok;
+    reg [7:0]  ob_start, ob_ret, ob_entries, ob_rises, ob_uart_edges;
+    reg [2:0]  ob_bidx;
+    reg [8:0]  ob_byte_cnt;
+    reg [31:0] ob_ts, ob_prev_ts, ob_first_ts, ob_last_ts;
+    reg [7:0]  ob_prev_pins;
+    reg [15:0] ob_mosi;
+    reg        ob_mono_ok, ob_cs_fall, ob_spi_done, ob_spi_entries_ok;
     reg [7:0] txf_n, rxc;      // TXFIFO count / received bytes
     reg [7:0] w_hi;            // TXFIFO word high byte
     reg       byte_odd;
@@ -463,6 +492,14 @@ module emu_tt_loader (
             T_USB_HLT_TX:
                 txb = (bcnt == 8'd0) ? 8'h05 :
                       (bcnt == 8'd1) ? 8'h02 : 8'h00;
+            T_OB_RT_TX:
+                txb = (bcnt == 8'd0) ? 8'h07 :
+                      (bcnt == 8'd1) ? 8'h02 :
+                      (bcnt == 8'd2) ? ob_start :
+                      ((obs_ptr_fin[7:0] - ob_start) > 8'd16) ? 8'd16
+                          : (obs_ptr_fin[7:0] - ob_start);
+            T_OB_SYNC:
+                txb = 8'h00;
             default:
                 txb = 8'h00;
         endcase
@@ -484,6 +521,10 @@ module emu_tt_loader (
                 tx_last = 8'd1 + {3'b0, usb_pre_n, 1'b0};
             T_USB_HLT_TX:
                 tx_last = 8'd3;                        // 10 bytes
+            T_OB_RT_TX:
+                tx_last = 8'd3;                        // 4 bytes
+            T_OB_SYNC:
+                tx_last = 8'd0;                        // 1 byte
             T_LD_TX:
                 tx_last = 8'd3 + (ld_n[7:0] << 2);    // 4 + 4n bytes (n<=60 -> <=243)
             T_DR1_TX, T_DR2_TX, T_TXF_TX, T_DG_TX:
@@ -539,6 +580,7 @@ module emu_tt_loader (
     reg [7:0]  rx_byte;
     reg        rx_valid;      // 1-cycle pulse
     assign rx_valid_o = rx_valid;
+    wire [15:0] obs_tx_word = {w_hi, rx_byte};  // OBSERVER_MODE drain capture
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -615,6 +657,15 @@ module emu_tt_loader (
             usb_pre_base <= 7'd0; usb_pre_n <= 5'd0;
             usb_wait_cnt <= 22'd0;
             peer_pass_lat <= 1'b0; peer_fail_lat <= 8'd0;
+            obs_tx_cnt <= 3'd0; obs_delta_a <= 16'd0; obs_delta_b <= 16'd0;
+            obs_ptr_spi <= 16'd0; obs_ptr_fin <= 16'd0; obs_magic_ok <= 1'b0;
+            ob_start <= 8'd0; ob_ret <= 8'd0; ob_entries <= 8'd0;
+            ob_rises <= 8'd0; ob_uart_edges <= 8'd0; ob_bidx <= 3'd0;
+            ob_byte_cnt <= 9'd0; ob_ts <= 32'd0; ob_prev_ts <= 32'd0;
+            ob_first_ts <= 32'd0; ob_last_ts <= 32'd0;
+            ob_prev_pins <= 8'h21; ob_mosi <= 16'd0;
+            ob_mono_ok <= 1'b1; ob_cs_fall <= 1'b0; ob_spi_done <= 1'b0;
+            ob_spi_entries_ok <= 1'b0;
             start_d <= 1'b0;
             ld_base <= 9'd0; ld_n <= 9'd0; vf_base <= 9'd0; vf_n <= 9'd0;
             dr_n <= 8'd0; txf_n <= 8'd0; rxc <= 8'd0; hlt_retry <= 8'd0;
@@ -673,6 +724,12 @@ module emu_tt_loader (
                         usb_pre_base <= 7'd0; usb_pre_n <= 5'd0;
                         usb_wait_cnt <= 22'd0;
                         peer_pass_lat <= 1'b0; peer_fail_lat <= 8'd0;
+                        obs_tx_cnt <= 3'd0; obs_magic_ok <= 1'b0;
+                        ob_start <= 8'd0; ob_entries <= 8'd0;
+                        ob_rises <= 8'd0; ob_uart_edges <= 8'd0;
+                        ob_prev_pins <= 8'h21; ob_mosi <= 16'd0;
+                        ob_mono_ok <= 1'b1; ob_cs_fall <= 1'b0;
+                        ob_spi_done <= 1'b0; ob_spi_entries_ok <= 1'b0;
                         rec_run <= 1'b0; rec_pulse_done <= 1'b0; rec_timeout <= 1'b0;
                         st_r <= T_RST;
                     end
@@ -859,7 +916,7 @@ module emu_tt_loader (
                             milestones[M_DRAIN1] <= 1'b1;
                             st_r <= T_HLT_TX;
                         end else begin
-                            dr_n <= rx_byte; rxc <= 8'd0;
+                            dr_n <= rx_byte; rxc <= 8'd0; byte_odd <= 1'b0;
                             st_r <= T_DR1_RX;
                         end
                     end else if (tcnt == RX_TIMEOUT) do_fail(8'h0C);
@@ -868,6 +925,24 @@ module emu_tt_loader (
                     tcnt <= tcnt + 18'd1;
                     if (rx_valid) begin
                         tcnt <= 18'd0;
+`ifdef OBSERVER_MODE
+                        if (!byte_odd) begin
+                            w_hi <= rx_byte; byte_odd <= 1'b1;
+                        end else begin
+                            byte_odd <= 1'b0;
+                            case (obs_tx_cnt)
+                                3'd0: obs_delta_a <= obs_tx_word;
+                                3'd1: obs_delta_b <= obs_tx_word;
+                                3'd2: obs_ptr_spi <= obs_tx_word;
+                                3'd3: obs_ptr_fin <= obs_tx_word;
+                                3'd4: obs_magic_ok <=
+                                          (obs_tx_word == 16'h0B5E);
+                                default: begin end
+                            endcase
+                            if (obs_tx_cnt < 3'd7)
+                                obs_tx_cnt <= obs_tx_cnt + 3'd1;
+                        end
+`endif
                         rxc <= rxc + 8'd1;
                         if (rxc + 8'd1 == dr_n) begin
                             milestones[M_DRAIN1] <= 1'b1;
@@ -914,6 +989,10 @@ module emu_tt_loader (
                             end
                             done <= 1'b1;
                             st_r <= T_OK;
+`elsif OBSERVER_MODE
+                            // Firmware halted: drain remaining result
+                            // words, then dump + check trace SRAM.
+                            st_r <= T_DR2_TX;
 `elsif GENERIC_MODE
                             // Generic protocol proof is complete here:
                             // LOAD + byte-exact VERIFY + GO + RUNNING +
@@ -1018,9 +1097,13 @@ module emu_tt_loader (
                         tcnt <= 18'd0;
                         if (rx_byte == 8'd0) begin
                             milestones[M_DRAIN2] <= 1'b1;
+`ifdef OBSERVER_MODE
+                            st_r <= T_OB_RT_TX;
+`else
                             st_r <= T_XF_TX;
+`endif
                         end else begin
-                            dr_n <= rx_byte; rxc <= 8'd0;
+                            dr_n <= rx_byte; rxc <= 8'd0; byte_odd <= 1'b0;
                             st_r <= T_DR2_RX;
                         end
                     end else if (tcnt == RX_TIMEOUT) do_fail(8'h0F);
@@ -1029,10 +1112,32 @@ module emu_tt_loader (
                     tcnt <= tcnt + 18'd1;
                     if (rx_valid) begin
                         tcnt <= 18'd0;
+`ifdef OBSERVER_MODE
+                        if (!byte_odd) begin
+                            w_hi <= rx_byte; byte_odd <= 1'b1;
+                        end else begin
+                            byte_odd <= 1'b0;
+                            case (obs_tx_cnt)
+                                3'd0: obs_delta_a <= obs_tx_word;
+                                3'd1: obs_delta_b <= obs_tx_word;
+                                3'd2: obs_ptr_spi <= obs_tx_word;
+                                3'd3: obs_ptr_fin <= obs_tx_word;
+                                3'd4: obs_magic_ok <=
+                                          (obs_tx_word == 16'h0B5E);
+                                default: begin end
+                            endcase
+                            if (obs_tx_cnt < 3'd7)
+                                obs_tx_cnt <= obs_tx_cnt + 3'd1;
+                        end
+`endif
                         rxc <= rxc + 8'd1;
                         if (rxc + 8'd1 == dr_n) begin
                             milestones[M_DRAIN2] <= 1'b1;
+`ifdef OBSERVER_MODE
+                            st_r <= T_OB_RT_TX;
+`else
                             st_r <= T_XF_TX;
+`endif
                         end
                     end else if (tcnt == RX_TIMEOUT) do_fail(8'h0F);
                 end
@@ -1121,6 +1226,114 @@ module emu_tt_loader (
                         done <= 1'b1;
                         st_r <= T_OK;
                     end else do_fail(8'h15);
+                end
+                // ============ OBSERVER_MODE: RD_TRACE dump + check ============
+                T_OB_RT_TX: tx_step(T_OB_RT_AK);
+                T_OB_RT_AK: rx_ack(T_OB_RT_CNT, 8'h20);
+                T_OB_RT_CNT: begin
+                    tcnt <= tcnt + 18'd1;
+                    if (rx_valid) begin
+                        tcnt <= 18'd0;
+                        ob_ret <= rx_byte;
+                        ob_bidx <= 3'd0;
+                        ob_byte_cnt <= 9'd0;
+                        st_r <= (rx_byte == 8'd0) ? T_OB_RT_PTR : T_OB_RT_RX;
+                    end else if (tcnt == RX_TIMEOUT) do_fail(8'h20);
+                end
+                T_OB_RT_RX: begin
+                    tcnt <= tcnt + 18'd1;
+                    if (rx_valid) begin
+                        tcnt <= 18'd0;
+                        if (ob_bidx < 3'd4) begin
+                            ob_ts <= {ob_ts[23:0], rx_byte};
+                            ob_bidx <= ob_bidx + 3'd1;
+                        end else begin
+                            // complete entry {ob_ts, rx_byte=pins}
+                            ob_bidx <= 3'd0;
+                            if (ob_entries == 8'd0)
+                                ob_first_ts <= ob_ts;
+                            ob_last_ts <= ob_ts;
+                            if (ob_ts < ob_prev_ts)
+                                ob_mono_ok <= 1'b0;
+                            ob_prev_ts <= ob_ts;
+                            if (!ob_spi_done) begin
+                                if (ob_prev_pins[5] && !rx_byte[5])
+                                    ob_cs_fall <= 1'b1;
+                                if (!ob_prev_pins[2] && rx_byte[2] &&
+                                    !rx_byte[5]) begin
+                                    ob_rises <= ob_rises + 8'd1;
+                                    ob_mosi <= {ob_mosi[14:0], rx_byte[3]};
+                                end
+                                if (!ob_prev_pins[5] && rx_byte[5] &&
+                                    ob_cs_fall) begin
+                                    ob_spi_done <= 1'b1;
+                                    if ((ob_entries + 8'd1) ==
+                                        obs_ptr_spi[7:0])
+                                        ob_spi_entries_ok <= 1'b1;
+                                end
+                            end else if (rx_byte[0] != ob_prev_pins[0]) begin
+                                ob_uart_edges <= ob_uart_edges + 8'd1;
+                            end
+                            ob_prev_pins <= rx_byte;
+                            ob_entries <= ob_entries + 8'd1;
+                        end
+                        ob_byte_cnt <= ob_byte_cnt + 9'd1;
+                        if ((ob_byte_cnt + 9'd1) ==
+                            ({1'b0, ob_ret} * 9'd5))
+                            st_r <= T_OB_RT_PTR;
+                    end else if (tcnt == RX_TIMEOUT) do_fail(8'h21);
+                end
+                T_OB_RT_PTR: begin
+                    tcnt <= tcnt + 18'd1;
+                    if (rx_valid) begin
+                        tcnt <= 18'd0;
+                        if (rx_byte != obs_ptr_fin[7:0]) begin
+                            dbg1 <= {obs_ptr_fin[7:0], ob_rises, ob_mosi};
+                            dbg2 <= {ob_uart_edges, obs_ptr_spi[7:0],
+                                     ob_last_ts[15:0]};
+                            do_fail(8'h22);
+                        end else if (ob_entries == obs_ptr_fin[7:0]) begin
+                            milestones[M_OB_PTR] <= 1'b1;
+                            st_r <= T_OB_EVAL;
+                        end else if (ob_entries < obs_ptr_fin[7:0]) begin
+                            ob_start <= ob_entries;
+                            // long reply idled chip RX >65535 clocks:
+                            // autobaud re-armed, resync before next frame
+                            st_r <= (ob_ret >= 8'd13) ? T_OB_SYNC
+                                                      : T_OB_RT_TX;
+                        end else begin
+                            do_fail(8'h23);
+                        end
+                    end else if (tcnt == RX_TIMEOUT) do_fail(8'h21);
+                end
+                T_OB_SYNC: tx_step(T_OB_RT_TX);
+                T_OB_EVAL: begin
+                    dbg1 <= {obs_ptr_fin[7:0], ob_rises, ob_mosi};
+                    dbg2 <= {ob_uart_edges, obs_ptr_spi[7:0],
+                             ob_last_ts[15:0]};
+                    if (ob_mono_ok)
+                        milestones[M_OB_MONO] <= 1'b1;
+                    if (ob_cs_fall && ob_spi_done && ob_spi_entries_ok &&
+                        ob_rises == 8'd16 && ob_mosi == 16'hA53C)
+                        milestones[M_OB_SPI] <= 1'b1;
+                    if (ob_uart_edges == 8'd10)
+                        milestones[M_OB_UART] <= 1'b1;
+                    if (obs_tx_cnt == 3'd5 && obs_magic_ok &&
+                        obs_delta_a == obs_delta_b &&
+                        obs_delta_a != 16'd0)
+                        milestones[M_OB_NOINTR] <= 1'b1;
+                    if (ob_mono_ok && ob_cs_fall && ob_spi_done &&
+                        ob_spi_entries_ok && ob_rises == 8'd16 &&
+                        ob_mosi == 16'hA53C && ob_uart_edges == 8'd10 &&
+                        obs_tx_cnt == 3'd5 && obs_magic_ok &&
+                        obs_delta_a == obs_delta_b &&
+                        obs_delta_a != 16'd0) begin
+                        tt_pass <= 1'b1;
+                        done <= 1'b1;
+                        st_r <= T_OK;
+                    end else begin
+                        do_fail(8'h24);
+                    end
                 end
                 T_DG_TX: tx_step(T_DG_AK);
                 T_DG_AK: rx_ack(T_DG_CNT, 8'hEB);
