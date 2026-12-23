@@ -358,6 +358,48 @@ def check_dht22():
             f"40 bits humidity=45.2% temp=23.5C checksum B0 verified, "
             f"TX==peer payload, cycles={cyc}")
 
+# ---------------------------------------------------------------- nec
+def check_nec():
+    wave, tx, cyc = run_wave("nec")
+    w = pin_wave(wave, 0)
+    hi = [(s, wd) for s, wd in pulses(w, 1) if wd >= 100]
+    assert set(wd for _, wd in hi) == {439}, sorted(set(wd for _, wd in hi))
+    periods = [hi[i + 1][0] - hi[i][0] for i in range(len(hi) - 1)]
+    carrier = [p for p in periods if p < 3000]
+    assert set(carrier) == {1316}, sorted(set(carrier))
+    # group carrier pulses into mark bursts (gap > 3000 = space)
+    bursts, cur = [], [hi[0]]
+    for p in hi[1:]:
+        if p[0] - (cur[-1][0] + cur[-1][1]) > 3000:
+            bursts.append(cur); cur = [p]
+        else:
+            cur.append(p)
+    bursts.append(cur)
+    assert len(bursts) == 34, f"bursts {len(bursts)} (leader+32+final)"
+    counts = [len(b) for b in bursts]
+    assert counts[0] == 342 and set(counts[1:]) == {21}, counts
+    # envelope: mark = carrier_count * 1316, space = next burst start
+    # minus envelope mark end
+    marks = [n * 1316 for n in counts]
+    spaces = [bursts[i + 1][0][0] - (bursts[i][0][0] + marks[i])
+              for i in range(33)]
+    assert abs(marks[0] - 450000) <= 4500, f"leader mark {marks[0]} (9ms)"
+    assert abs(spaces[0] - 225000) <= 300, f"leader space {spaces[0]} (4.5ms)"
+    assert all(abs(m - 28125) <= 700 for m in marks[1:]), marks[1:]
+    bits = []
+    for sp in spaces[1:]:
+        assert abs(sp - 28125) <= 300 or abs(sp - 84375) <= 300, sp
+        bits.append(1 if sp > 50000 else 0)
+    # bits sent LSB first within each byte
+    byts = [sum(bits[i + k] << k for k in range(8)) for i in range(0, 32, 8)]
+    assert byts == [0x20, 0xDF, 0x10, 0xEF], [hex(b) for b in byts]
+    assert byts[1] == (~byts[0] & 0xFF) and byts[3] == (~byts[2] & 0xFF)
+    assert tx == [0x20, 0x10, 0x4E44, 0x4E45], tx
+    return (f"leader {marks[0]}/{spaces[0]} cyc (9/4.5ms), 32 bits "
+            f"addr=0x20 cmd=0x10 complements ok, bit mark {marks[1]} cyc, "
+            f"spaces 28125/84375, carrier 1316 cyc (37.99kHz) high 439, "
+            f"cycles={cyc}")
+
 # ---------------------------------------------------------------- registry
 CHECKS = {n[6:]: f for n, f in sorted(globals().items())
           if n.startswith("check_") and callable(f)}
