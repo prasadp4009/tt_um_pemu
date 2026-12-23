@@ -490,7 +490,7 @@ timing guidance above, the T17 decision item below, and these limits.
   use masks). Trace entries saturate at 204 and never wrap; TRACE_WM is
   sticky and cleared only by OBS_CLR.
 - **Observer hardware capture is proven on FPGA** (2026-12-22,
-  `dev/observer-capture`): `firmware/observer` (89 words) runs SPI
+  merged to main): `firmware/observer` (89 words) runs SPI
   0xA53C with the Observer off, then on (EDGE both edges on
   CS#/SCLK/MOSI), then a UART 0x55 byte (EDGE pin0), and halts; the
   Zybo loader (`OBSERVER_MODE`) dumps trace SRAM via RD_TRACE
