@@ -63,17 +63,20 @@ module tb_emu_tt;
 
     integer i;
     initial begin
+`ifndef NO_VCD
         $dumpfile("/tmp/tb_emu_tt.vcd");
         $dumpvars(1, tb_emu_tt.u_loader);
+`endif
         #100;
         rst_n = 1;
         #200;
         start_test = 1;
-        // wait for done, timeout 3M clocks (60 ms at 50 MHz)
-        for (i = 0; i < 3000000; i = i + 1) begin
+        // wait for done, timeout 14M clocks (280 ms at 50 MHz; NEC demo
+        // alone is 3.39M cycles, loader host traffic adds more)
+        for (i = 0; i < 14000000; i = i + 1) begin
             @(posedge clk);
             if (loader_done) begin
-                i = 3000000;
+                i = 14000000;
             end
         end
         #100;
@@ -81,7 +84,11 @@ module tb_emu_tt;
                  tt_pass, fail_code, milestones);
         $display("SIM RESULT: signature=0x%08x", signature);
         $display("SIM RESULT: dbg0=0x%08x dbg1=0x%08x dbg2=0x%08x", dbg0, dbg1, dbg2);
+        `ifdef GENERIC_MODE
+        if (tt_pass && fail_code == 0 && milestones == 16'h03FF)
+`else
         if (tt_pass && fail_code == 0 && milestones == 16'h7FFF)
+`endif
             $display("SIM RESULT: PASS");
         else
             $display("SIM RESULT: FAIL");

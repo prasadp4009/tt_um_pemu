@@ -19,13 +19,13 @@
 
 if { $argc < 1 || $argc > 2 } {
     puts "usage: vivado -mode batch -source fpga/build_tt.tcl -tclargs FREQ ?PROTO?"
-    puts "FREQ in {50, 100, 125, 150}; PROTO in {spi, uart, i2c, onewire, usb_full, ubproof, usb_full301, dram, ws2812, dmx, midi, lin} (default spi)"
+    puts "FREQ in {50, 100, 125, 150}; PROTO = any protocol with test/cosim/hex/<proto>.hex (default spi; non-spi = GENERIC_MODE)"
     exit 1
 }
 set FREQ [lindex $argv 0]
 set PROTO [expr {$argc == 2 ? [lindex $argv 1] : "spi"}]
-if {[lsearch {spi uart i2c onewire usb_full ubproof usb_full301 dram ws2812 dmx midi lin} $PROTO] < 0} {
-    puts "PROTO must be one of {spi, uart, i2c, onewire, usb_full, ubproof, usb_full301, dram, ws2812, dmx, midi, lin}, got '$PROTO'"
+if {![regexp {^[a-z0-9_]+$} $PROTO]} {
+    puts "PROTO must be a plain protocol name, got '$PROTO'"
     exit 1
 }
 # Bitstream stem: keep the legacy emu_tt_<FREQ>.bit name for plain SPI builds
