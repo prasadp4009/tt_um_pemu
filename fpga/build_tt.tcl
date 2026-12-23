@@ -6,7 +6,7 @@
 #
 # PROTO selects the firmware image compiled into the loader case-ROM:
 #   spi (default) -> exact 71-word SPI image, full 15-milestone SPI checks
-#   uart/i2c/onewire/usb_full/ubproof/usb_full301/dram/ws2812/dmx/midi/lin -> GENERIC_MODE: LOAD/VERIFY/GO/HALT + signature only
+#   any other <proto> with test/cosim/hex/<proto>.hex -> GENERIC_MODE: LOAD/VERIFY/GO/HALT + signature only
 #   usb_stack -> GENERIC_MODE+USB_STACK_MODE: descriptor preload + fabric USB host peer enumeration
 #   observer -> GENERIC_MODE+OBSERVER_MODE: RD_TRACE dump + in-fabric trace checks
 #
@@ -21,13 +21,13 @@
 
 if { $argc < 1 || $argc > 2 } {
     puts "usage: vivado -mode batch -source fpga/build_tt.tcl -tclargs FREQ ?PROTO?"
-    puts "FREQ in {50, 100, 125, 150}; PROTO in {spi, uart, i2c, onewire, usb_full, ubproof, usb_full301, dram, ws2812, dmx, midi, lin, usb_stack, observer} (default spi)"
+    puts "FREQ in {50, 100, 125, 150}; PROTO = any protocol with test/cosim/hex/<proto>.hex (default spi; non-spi = GENERIC_MODE)"
     exit 1
 }
 set FREQ [lindex $argv 0]
 set PROTO [expr {$argc == 2 ? [lindex $argv 1] : "spi"}]
-if {[lsearch {spi uart i2c onewire usb_full ubproof usb_full301 dram ws2812 dmx midi lin usb_stack observer} $PROTO] < 0} {
-    puts "PROTO must be one of {spi, uart, i2c, onewire, usb_full, ubproof, usb_full301, dram, ws2812, dmx, midi, lin, usb_stack, observer}, got '$PROTO'"
+if {![regexp {^[a-z0-9_]+$} $PROTO]} {
+    puts "PROTO must be a plain protocol name, got '$PROTO'"
     exit 1
 }
 # Bitstream stem: keep the legacy emu_tt_<FREQ>.bit name for plain SPI builds
