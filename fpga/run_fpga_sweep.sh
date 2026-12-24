@@ -36,8 +36,8 @@ for p in $PROTOS; do
   fi
   vivado -mode batch -source fpga/test_tt.tcl -tclargs 50 0 "$p" > "fpga/logs/sweep_${p}_test.log" 2>&1
   fpga_sig=$(grep -o "^signature=0x[0-9a-f]*" "fpga/logs/sweep_${p}_test.log" | head -1 | cut -d= -f2)
-  fpga_ms=$(grep -o "milestones=0x[0-9a-fA-F]*" "fpga/logs/sweep_${p}_test.log" | head -1 | cut -d= -f2)
-  fpga_fail=$(grep -o "fail_code=0x[0-9a-fA-F]*" "fpga/logs/sweep_${p}_test.log" | head -1 | cut -d= -f2)
+  fpga_ms=$(grep "^status=" "fpga/logs/sweep_${p}_test.log" | head -1 | grep -o "milestones=0x[0-9a-fA-F]*" | cut -d= -f2)
+  fpga_fail=$(grep "^status=" "fpga/logs/sweep_${p}_test.log" | head -1 | grep -o "fail_code=0x[0-9a-fA-F]*" | cut -d= -f2)
   if grep -q "^PASS:" "fpga/logs/sweep_${p}_test.log"; then fpga_pass=1; else fpga_pass=0; fi
   match=no; [ "$fpga_sig" = "$sim_sig" ] && match=yes
   echo "$p fpga: pass=$fpga_pass fail=$fpga_fail ms=$fpga_ms sig=$fpga_sig match=$match"
