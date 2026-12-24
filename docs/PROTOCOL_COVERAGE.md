@@ -22,7 +22,7 @@ waves): [`PROVEN_PROTOCOLS.md`](PROVEN_PROTOCOLS.md).
 | JTAG | other | ✅ | 169 w | 3,013 | sim + co-sim (IDCODE), not FPGA |
 | SWD | other | ✅ | 111 w | 3,340 | sim + co-sim (IDCODE), not FPGA |
 | PS/2 | other | ✅ both dirs | 216 w | 31,831 | sim + co-sim, not FPGA |
-| CAN 2.0A 1 Mb/s | other | ✅ DLC 0–8 TX | 294 w | can8 5,928 | sim + co-sim wire-decoder proven, on `main` since 2026-12-22; TX-only, no RX; not FPGA (no transceiver/peer) |
+| CAN 2.0A 1 Mb/s | other | ✅ DLC 0–8 TX+RX | 479 w | can8 5,928, canrx 8,458 | sim + co-sim proven (TX wire-decoder; RX peer-transmitter matrix DLC 0/1/2/3/5/8, stuff-heavy, back-to-back, bad-CRC/stuff-error/extended rejection, RTR, DLC 9–15 clamp, DRAM mailbox byte-exact); combined TX+RX image on `dev/can-rx`; not FPGA (no transceiver/peer) |
 | 1-Wire | beyond page | ✅ | 132 w | 28,050 | FPGA + co-sim |
 | Observer trace/debug | beyond page | ✅ | 89 w demo | — | differentiator; **FPGA capture proven 2026-12-22** (merged to main): RD_TRACE dump of 54 entries (44 SPI + 10 UART), monotonic timestamps, MOSI=0xA53C reconstructed from trace, delta off==on non-intrusion, milestones 0x7fff, sig 0xf22e4fa3 sim==FPGA; uio loopback, no external peer |
 | WS2812/NeoPixel | beyond page | ✅ new | 57 w | 18,156 | co-sim + wire decoder (this branch) |
@@ -32,7 +32,7 @@ waves): [`PROVEN_PROTOCOLS.md`](PROVEN_PROTOCOLS.md).
 
 Every protocol named on the page is covered except on-chip Ethernet,
 which is excluded on physics/timing grounds, not effort. Depth gaps:
-USB class demo (HID does not fit beside the stack), CAN RX.
+USB class demo (HID does not fit beside the stack). CAN RX landed on `dev/can-rx` 2026-12-23 (combined TX+RX 479 w, co-sim canrx 8,458 / canrxbad 6,483).
 Observer hardware capture closed 2026-12-22 (see Observer row).
 
 ## 2. Candidate feasibility (20 ns grid @ 50 MHz, 512-word IMEM, 2 KiB DRAM)

@@ -14,6 +14,11 @@ Scenarios (compact, init_rx <= 16 words for the co-sim FIFO model):
          (DRAM-streamed payload, full DLC range)
   can8z  TX frame ID=0x155 DLC=8 data 00*8, ACKd (stuff-heavy; CRC ends
          in a 5-run, so a trailing stuff bit precedes the delimiter)
+  canrx  RX frame ID=0x123 DLC=8 data DE AD BE EF 01 23 45 67 from the
+         peer transmitter (tests/test_can_rx.py Peer); firmware ACKs,
+         stores the DRAM mailbox, pushes status/ID/DLC/payload
+  canrxbad RX frame ID=0x333 DLC=3 with corrupted CRC; firmware
+         withholds ACK, pushes status 1 + readback
 The golden test (tests/test_can.py) runs the fuller DLC sweep.
 
 Usage: python3 tests/record_can.py <can.hex> <out_trace.bin> [scenario]
@@ -42,6 +47,17 @@ SCENARIOS = {
     "can8":  ([0x0001, 0x0123, 0x0008, 0x00DE, 0x00AD, 0x00BE, 0x00EF,
                0x0001, 0x0023, 0x0045, 0x0067, 0x00FF], [0x0000]),
     "can8z": ([0x0001, 0x0155, 0x0008] + [0x0000] * 8 + [0x00FF], [0x0000]),
+    "canrx": ([0x0003, 0x00FF],
+              [0x0000, 0x0123, 0x0008, 0x00DE, 0x00AD, 0x00BE, 0x00EF,
+               0x0001, 0x0023, 0x0045, 0x0067]),
+    "canrxbad": ([0x0003, 0x00FF],
+                 [0x0001, 0x0333, 0x0003, 0x0001, 0x0002, 0x0003]),
+}
+
+RX_FRAMES = {
+    "canrx": [(0x123, 8, [0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x23, 0x45, 0x67],
+               {})],
+    "canrxbad": [(0x333, 3, [0x01, 0x02, 0x03], {"bad_crc": True})],
 }
 
 
@@ -52,7 +68,15 @@ def record_can(hex_words, scenario="can", max_cycles=5_000_000):
         test_can.ARB_FRAME_IDX = 0
     sim = Sim(list(hex_words))
     sim.rx_fifo = list(init_rx)
-    sim.pins_peer = test_can.CANBus()
+    if scenario in RX_FRAMES:
+        spec_rx = importlib.util.spec_from_file_location(
+            "test_can_rx", os.path.join(HERE, "test_can_rx.py"))
+        test_can_rx = importlib.util.module_from_spec(spec_rx)
+        spec_rx.loader.exec_module(test_can_rx)
+        test_can_rx.FRAMES = RX_FRAMES[scenario]
+        sim.pins_peer = test_can_rx.Peer()
+    else:
+        sim.pins_peer = test_can.CANBus()
 
     records = []
     orig_tick = sim._tick_delay
