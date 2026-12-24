@@ -10,10 +10,26 @@
 > every frame); co-sim `can` 3517, `can_arb` 306, `can8` 5928,
 > `can8z` 6529 cycles, all cycle-exact vs RTL. The sweep also exposed
 > and fixed a latent firmware bug: a missing trailing stuff bit when
-> the CRC sequence ends in a run of 5. CAN remains TX-only (no
-> receiver) and has not run on the Zybo (no transceiver/peer in the
-> harness). The October report below is kept as the historical record
-> of the DLC<=2 design.
+> the CRC sequence ends in a run of 5. CAN has not run on the Zybo
+> (no transceiver/peer in the harness). The October report below is
+> kept as the historical record of the DLC<=2 design.
+>
+> **Update 2026-12-23 (`dev/can-rx`): CAN receiver landed.** Combined
+> TX+RX image, 479/512 words. Host cmd 0x0003 blocking-receives one
+> standard frame: SOF-edge sync, CYCLES_LO-scheduled mid-cell sampling
+> (+50 cycles/raw bit, no drift, no resync), de-stuffing SOF..CRC,
+> CRC-15 check, ACK slot driven dominant iff valid, ID/raw-DLC/payload
+> stored in the DRAM mailbox (halfwords 16/17/18+i, byte-per-halfword)
+> and read back over the TX FIFO after a status word (0 valid+ACK,
+> 1 CRC error ACK withheld, 2 stuff/form/extended ACK withheld).
+> RTR remote frames and DLC 9..15 (8 data bytes, ISO clamp) handled;
+> extended frames rejected. Peer-transmitter matrix
+> (`firmware/tests/test_can_rx.py`, 16 frames: DLC 0/1/2/3/5/8,
+> all-00/all-FF stuff-heavy, back-to-back pair, bad CRC, stuff error,
+> RTR, DLC=12, IDE=1) passes with ACK-slot verification per frame and
+> mailbox byte-exact; co-sim `canrx` 8458, `canrxbad` 6483 cycles,
+> existing TX counts unchanged (3517/306/5928/6529, traces re-recorded
+> for the dispatch PC shift).
 Status: PROVEN — golden PASS + RTL co-sim PASS (both scenarios)
 Plan:
 - [x] can.asm (255/256 words, DLC cap 2 — see header for rationale)

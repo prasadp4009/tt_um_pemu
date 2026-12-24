@@ -55,7 +55,7 @@ expansion), plus Observer hardware capture.
 | JTAG | `firmware/jtag/jtag.asm` | `test/cosim/hex/jtag.hex` | 169 | `firmware/tests/test_jtag.py` | 3,013 | co-sim | IEEE 1149.1 |
 | SWD | `firmware/swd/swd.asm` | `test/cosim/hex/swd.hex` | 111 | `firmware/tests/test_swd.py` | 3,340 | co-sim | ARM ADI |
 | PS/2 both dirs | `firmware/ps2/ps2.asm` | `test/cosim/hex/ps2.hex` | 216 | `firmware/tests/test_ps2.py` | 31,831 | co-sim | PS/2 |
-| CAN 2.0A 1 Mb/s TX DLC 0–8 | `firmware/can/can.asm` | `firmware/can/can.hex` | 294 | `firmware/tests/test_can.py` | can8 5,928 | co-sim, TX-only | ISO 11898-1 |
+| CAN 2.0A 1 Mb/s TX+RX DLC 0–8 | `firmware/can/can.asm` | `firmware/can/can.hex` | 479 | `firmware/tests/test_can.py` + `test_can_rx.py` | can8 5,928, canrx 8,458 | co-sim (TX+RX combined image; RX to DRAM mailbox, ACK, CRC/stuff/form errors; not FPGA — no transceiver/peer) | ISO 11898-1 |
 | USB low-speed TX+RX merged | `firmware/usb/usb_full.asm` | `test/cosim/hex/usb_full.hex` | 299 | `firmware/tests/test_usb_full.py` | 6,297 | FPGA + co-sim | USB 2.0 LS |
 | WS2812/NeoPixel | `firmware/ws2812/ws2812.asm` | `test/cosim/hex/ws2812.hex` | 57 | `decode_protocols.py:check_ws2812` | 18,156 | FPGA + co-sim | WS2812B |
 | DMX512 | `firmware/dmx/dmx.asm` | `test/cosim/hex/dmx.hex` | 61 | `decode_protocols.py:check_dmx` | 120,046 | FPGA + co-sim | ANSI E1.11 |
