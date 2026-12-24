@@ -509,8 +509,9 @@
   }
 
   // ---------------------------------------------------------------- CAN
-  function canBus() {
-    var TXD = 0, RXD = 1, BIT = 50, ARB_FRAME_IDX = 2, ARB_CELL = 3;
+  function canBus(arbFrameIdx) {
+    var TXD = 0, RXD = 1, BIT = 50,
+      ARB_FRAME_IDX = (arbFrameIdx === undefined ? 2 : arbFrameIdx), ARB_CELL = 3;
     var s = { prevBus: 1, state: "IDLE", t0: null, frameIdx: -1, nextSample: null,
       rawIdx: 0, destuffed: 0, run: 0, last: null, dlc: null, dlcBits: 0,
       ackWindow: null, arbWindow: null, frameEnd: null };
