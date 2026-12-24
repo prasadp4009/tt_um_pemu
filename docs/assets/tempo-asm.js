@@ -70,7 +70,8 @@
   var SREG_NAMES = { STATUS: 0, CYCLES_LO: 1, CYCLES_HI: 2, CTS_HI: 3,
     CTS_PINS: 4, OBS_PTR: 5, PMASKR: 6, PDIRR: 7, PMODER: 8, TRIG_MODE: 9,
     PIN_SEL: 10, MASK: 11, VALUE: 12, EDGE_MASK: 13, EDGE_CFG0: 14,
-    EDGE_CFG1: 15, WMARK: 16, PRESCALER: 17, OBS_CTL: 18, EVTFLAG: 19 };
+    EDGE_CFG1: 15, WMARK: 16, PRESCALER: 17, OBS_CTL: 18, EVTFLAG: 19,
+    DRAM_ADDR: 20, DRAM_DATA: 21, DRAM_CTL: 22 };
 
   function AsmError(msg) { this.message = msg; this.name = "AsmError"; }
   AsmError.prototype = new Error();

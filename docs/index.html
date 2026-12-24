@@ -13,7 +13,7 @@
   <p class="tag">The debugger's chip.</p>
   <p>A programmable protocol-emulator ASIC with an independent on-chip logic
   analyser, for the Jane Street Protocol Emulator ASIC Competition
-  (Tiny Tapeout, IHP 130&nbsp;nm SG13G2 / CMOS5L, 6&times;4 tiles, submission
+  (Tiny Tapeout, IHP 130&nbsp;nm SG13G2 / CMOS5L, 8&times;4 tiles, submission
   deadline 18 January 2027).</p>
   <p>Tarang does not hard-wire a protocol. It executes firmware in a 32-bit
   <em>timed</em> instruction set (Tarang-32 ISA v0.2 + v0.3 note): every
@@ -42,7 +42,7 @@
   <img class="diagram" src="assets/diagram-architecture.svg" data-dark-src="assets/diagram-architecture-dark.svg" alt="Tarang system architecture diagram">
   <ul>
     <li><strong>PE core (<code>u_pe</code>)</strong> — Tarang-32 engine: 16 &times; 16-bit GPRs,
-    20 special registers, ALU + flags, CALL/RET stack, TX/RX FIFOs (16 &times; 16-bit each), 9-bit PC (v0.3).</li>
+    23 special registers, ALU + flags, CALL/RET stack, TX/RX FIFOs (16 &times; 16-bit each), 9-bit PC (v0.3).</li>
     <li><strong>Observer (<code>u_obs</code>)</strong> — EDGE / PATTERN / PULSE triggers,
     prescaler, watermark, 204-entry trace SRAM (<code>u_tmem</code>). Configured by firmware via MSR
     or by the host via WR_CFG; read only by the host via RD_TRACE.</li>
@@ -51,7 +51,9 @@
     <li><strong>Pin fabric (top level)</strong> — per-pin direction (<code>PDIR</code>), open-drain +
     pull-up (<code>PMODE</code>), masking (<code>PMASK</code>), 2-FF input synchronizer.</li>
     <li><strong>SRAMs</strong> — <code>u_imem</code> 512 &times; 32-bit instruction memory;
-    <code>u_tmem</code> 1024 &times; 8-bit trace memory.</li>
+    <code>u_tmem</code> 1024 &times; 8-bit trace memory; <code>u_dram</code> 512 &times; 32-bit
+    data RAM (2 KiB) behind the <code>DRAM_ADDR</code>/<code>DRAM_DATA</code>/<code>DRAM_CTL</code>
+    window (<a href="isa_dram_addendum.md">addendum</a>).</li>
   </ul>
   <h3>Instruction word</h3>
   <img class="diagram" src="assets/diagram-isa-word.svg" data-dark-src="assets/diagram-isa-word-dark.svg" alt="Tarang-32 instruction word format">
@@ -62,6 +64,10 @@
   <code>SLEEP</code> is exactly <strong>1 + imm13</strong> cycles; a <code>WAIT</code> whose condition
   is true exactly at the deadline counts as satisfied (elapsed = timeout, no TIMEOUT sticky);
   <code>HLT</code> gates PE clocks while the Observer and timestamp keep running.</p>
+  <p><strong>39 protocols proven on main</strong> (13 base + USB low-speed device stack +
+  25 expansion), each with firmware, an independent wire decoder, and cycle-exact co-sim evidence —
+  master index: <a href="PROVEN_PROTOCOLS.md">PROVEN_PROTOCOLS.md</a>. Observer hardware capture is
+  FPGA-proven with zero-cycle non-intrusion (below).</p>
   <p>Full specification: <a href="ISA_v0.2.md">ISA v0.2</a> ·
   <a href="isa_v0.2.yaml">machine-readable encoding</a> ·
   <a href="isa_v0.3_note.md">v0.3 note (512 words)</a> ·
@@ -70,19 +76,20 @@
 </section>
 
 <section class="card" id="spec">
-  <h2>Specification (IMEM-512, the submittable design)</h2>
+  <h2>Specification (8&times;4 + data RAM, the submittable design)</h2>
   <div class="table-scroll">
   <table>
     <tr><th>Item</th><th>Value</th></tr>
-    <tr><td>Die</td><td><strong>1289.28 &times; 710.64 &micro;m</strong> (916,214 &micro;m&sup2;) — exactly 6&times;4 tiles, 0 &micro;m&sup2; overflow</td></tr>
-    <tr><td>Core</td><td>1283.52 &times; 703.08 &micro;m (902,417 &micro;m&sup2;)</td></tr>
-    <tr><td>Utilisation</td><td><strong>41.4 %</strong> instance (31.6 % stdcell); 16,635 placed stdcells + 2 SRAM macros</td></tr>
-    <tr><td>SRAMs</td><td><code>u_imem</code> 512&times;32, 416.64 &times; 191.57 &micro;m @ (205.68, 3.78), FS &middot;
-    <code>u_tmem</code> 1024&times;8, 146.88 &times; 336.69 &micro;m @ (1127.36, 3.78), FS</td></tr>
-    <tr><td>Power (typical)</td><td><strong>6.56 mW</strong> (internal 5.50 + switching 1.02 + leakage 0.034)</td></tr>
-    <tr><td>Clock</td><td>50 MHz nominal; <strong>&le; 43.8 MHz for guaranteed setup across all corners</strong></td></tr>
-    <tr><td>Timing</td><td>Typical +5.713 ns; fast +8.578 ns; slow-corner (1.08 V, 125 &deg;C) WNS <strong>&minus;2.824 ns</strong>,
-    TNS &minus;157.48 ns, <strong>112 violators</strong> (IMEM fetch path); hold clean at all corners</td></tr>
+    <tr><td>Die</td><td><strong>1724.16 &times; 710.64 &micro;m</strong> (1,225,245 &micro;m&sup2;) — exactly 8&times;4 tiles</td></tr>
+    <tr><td>Utilisation</td><td><strong>37.9 %</strong> instance (24.9 % stdcell) with data RAM fitted; 3 SRAM macros</td></tr>
+    <tr><td>SRAMs</td><td><code>u_imem</code> 512&times;32 @ (205.68, 3.78), FS &middot;
+    <code>u_tmem</code> 1024&times;8 @ (1127.36, 3.78), FS &middot;
+    <code>u_dram</code> 512&times;32 @ (1295.96, 3.78), FS</td></tr>
+    <tr><td>Power (typical)</td><td><strong>6.74 mW</strong> (8&times;4 + data-RAM hardening)</td></tr>
+    <tr><td>Clock</td><td>50 MHz nominal; <strong>&le; 43.6 MHz for guaranteed setup across all corners</strong></td></tr>
+    <tr><td>Timing</td><td>Slow-corner (1.08 V, 125 &deg;C) WNS <strong>&minus;2.932 ns</strong>
+    (all violators on the IMEM fetch path, none from <code>u_dram</code>); typical/fast corners
+    meet 50 MHz with margin; hold clean</td></tr>
     <tr><td>Pins</td><td><strong>24</strong> (ui 8 + uo 8 + uio 8), no analog pins; plus clk, rst_n, ena, VPWR, VGND</td></tr>
     <tr><td>Program / trace memory</td><td>512 &times; 32-bit IMEM (v0.3) · 1024 &times; 8-bit TMEM = 204 entries &times; {timestamp[31:0], pins[7:0]}, saturating pointer</td></tr>
     <tr><td>Sign-off</td><td>GDS &#9989; · precheck 9/9 &#9989; · LVS “Circuits match uniquely” &#9989; · KLayout DRC 0 errors &#9989; · antenna 0 &#9989; · worst IR drop 0.128 mV &#9989;</td></tr>
@@ -90,11 +97,11 @@
   </div>
   <div class="warn"><strong>The honest timing note.</strong> The slow-corner setup violation is the one
   genuine silicon-risk item, and it is characterised, not hidden: at the slow corner the IMEM fetch-path
-  net cannot meet a 20 ns cycle (worst slack &minus;2.824 ns &rArr; slow-corner fmax &asymp; 43.8 MHz).
-  <strong>Run at &le; 43.8 MHz if setup must be guaranteed at the slow corner; 50 MHz is met with
+  net cannot meet a 20 ns cycle (worst slack &minus;2.932 ns &rArr; slow-corner fmax &asymp; 43.6 MHz).
+  <strong>Run at &le; 43.6 MHz if setup must be guaranteed at the slow corner; 50 MHz is met with
   margin at typical and fast corners only.</strong> The competition sets no clock target. A timing-closure
   redesign is out of scope for this submission.</div>
-  <img class="diagram" src="assets/diagram-die-tiles.svg" data-dark-src="assets/diagram-die-tiles-dark.svg" alt="Die and 6x4 tile fit diagram">
+  <img class="diagram" src="assets/diagram-die-tiles.svg" data-dark-src="assets/diagram-die-tiles-dark.svg" alt="Die and tile fit diagram (earlier 6x4 render)">
   <img class="diagram" src="assets/diagram-pinmap.svg" data-dark-src="assets/diagram-pinmap-dark.svg" alt="24-pin functional map">
   <p class="caption">Pin functions: <code>ui[0]</code> = HP_RX, <code>uo[0]</code> = HP_TX,
   <code>uio[0..7]</code> = PIN0–PIN7 (protocol pins, per-pin direction via <code>PDIR</code>,
@@ -122,13 +129,18 @@
     <tr><td>USB low-speed TX</td><td>243 words; SETUP + DATA0; CRC5/CRC16 residues exact per an independent decoder</td><td class="ok">Proven</td></tr>
     <tr><td>USB low-speed RX</td><td>63-word standalone loop decodes 7/7 packet types (golden model only)</td><td>Partial — loop proven, not integrated</td></tr>
     <tr><td>USB merged TX+RX</td><td><strong>299-word</strong> single image on the 512 build; 301-word variant on Zybo</td><td class="ok">Proven (sim + co-sim + Zybo)</td></tr>
+    <tr><td>USB low-speed <strong>device stack</strong></td><td><strong>506 words</strong>; EP0 enumeration (GET_DESCRIPTOR from data RAM, SET_ADDRESS, SET/GET_CONFIGURATION, GET_STATUS, STALL negatives), 128 packets, co-sim 326,997 cycles</td><td class="ok">Proven (sim + co-sim + FPGA enumeration vs fabric host peer; not PC enumeration)</td></tr>
+    <tr><td>25 expansion protocols</td><td>NEC/RC-5 IR, DShot, SENT, DHT22, servo, stepper, quadrature, Wiegand, HX711, Modbus, DALI, QSPI, I2S, SMBus+PEC, HD44780, APA102, SD-SPI, SPI flash, SBUS, CRSF, S.Port, LoRa/nRF24/CC1101 control</td><td class="ok">23/25 FPGA-passed; DHT22 + quadrature loopback-incomplete (co-sim vs peer) — see <a href="PROVEN_PROTOCOLS.md">master index</a></td></tr>
+    <tr><td>Observer hardware capture</td><td>54 trace entries (44 SPI + 10 UART), MOSI 0xA53C reconstructed from trace, SPI cycle delta identical Observer off vs on</td><td class="ok">Proven on FPGA (loopback harness, no external peer)</td></tr>
     <tr><td>10BASE-T Ethernet</td><td>Manchester half-bit 2.5 cycles on the 20 ns grid; needs a 100 MHz grid and an analog PHY</td><td class="bad">Not feasible on-chip — not claimed</td></tr>
   </table>
   </div>
-  <p><strong>USB, stated carefully.</strong> Merged TX+RX in one 299-word image is proven. A complete
-  USB <em>device stack</em> (enumeration and beyond) is firmware work beyond the shipped image, not a
-  chip limitation. The RX loop alone is proven; the 256-word integration gap (291 &gt; 256) is closed
-  for the merged image by the 512-word memory.</p>
+  <p><strong>USB, stated carefully.</strong> A real enumerating low-speed <em>device stack</em>
+  (506 words, EP0 control, descriptors in data RAM) is proven in sim, cycle-exact co-sim, and on
+  FPGA against a fabric host peer at real 1.5 Mb/s timing (68 host / 34 device packets, STALL and
+  wrong-address negatives). That is <strong>not</strong> PC enumeration: no analog transceiver or
+  cable, and the D&minus; pull-up is modelled in the harness. A HID class endpoint on top does not
+  fit beside the stack in 512 words (~596 measured) and is not claimed.</p>
   <h3>ISA reference (summary)</h3>
   <p>24 opcodes: <code>PSET PSETR PGET PMASK PDIR PMODE</code> (pins),
   <code>SLEEP WAIT CAP</code> (timing/measurement), <code>MOV LDI</code> (data),
@@ -225,7 +237,7 @@ cmd_have:
     <li><strong>Reload.</strong> Program reload on reselect is supported: halt, reload via LOAD_IMEM,
     re-verify, GO. No power cycle needed.</li>
     <li><strong>Clock.</strong> Nominal 50 MHz; for guaranteed setup across all corners, run at
-    &le; 43.8 MHz. Timestamp resolution is one clock cycle at whatever clock you run.</li>
+    &le; 43.6 MHz. Timestamp resolution is one clock cycle at whatever clock you run.</li>
   </ol>
 </section>
 
@@ -234,7 +246,8 @@ cmd_have:
   <p>The ASIC is not fabricated yet. “Hardware-proven” means proven on the Zybo FPGA port of the
   same RTL + firmware, through three stages: <strong>(1)</strong> golden model (cycle-exact ISA
   simulator) with protocol-specific checkers; <strong>(2)</strong> cycle-exact RTL co-sim replay
-  (SPI 855/855, UART 8,747 cycles, USB merged 6,297 cycles; 11/11 co-sims overall);
+  (SPI 855/855, UART 8,747 cycles, USB merged 6,297 cycles, USB enumeration 326,997 cycles;
+  19/19 co-sims on main plus 25/25 expansion decoder + replay cases);
   <strong>(3)</strong> Zybo hardware runs checked by milestones + a run signature. The harness loader
   implements LOAD / VERIFY / GO / TRANSFER / RD_TXFIFO.</p>
   <div class="table-scroll">
@@ -247,20 +260,27 @@ cmd_have:
     <tr><td>USB merged TX+RX (299w) @ 50 MHz</td><td>0x03ff</td><td>0x63063af2</td><td class="ok">PASS</td></tr>
     <tr><td>USB merged TX+RX (301w, ahi=1 chunk-base) @ 50 MHz</td><td>0x03ff</td><td>0x1611ee4b</td><td class="ok">PASS</td></tr>
     <tr><td>Ubproof @ 50 MHz</td><td>0x03ff</td><td>0x3896fcc5</td><td class="ok">PASS</td></tr>
+    <tr><td>USB device-stack enumeration (506w, fabric host peer) @ 50 MHz</td><td>0x7fff (15/15)</td><td>0xf84f507f (peer 0xec050f79)</td><td class="ok">PASS</td></tr>
+    <tr><td>Observer capture (SPI + UART, RD_TRACE dump) @ 50 MHz</td><td>0x7fff</td><td>0xf22e4fa3</td><td class="ok">PASS</td></tr>
+    <tr><td>25 expansion protocols, FPGA sweep @ 50 MHz</td><td>0x03ff &times;23</td><td>signatures bit-identical sim vs FPGA</td><td class="ok">23/25 PASS (DHT22, quadrature loopback-incomplete)</td></tr>
     <tr><td>SPI @ 125 MHz (&times;2 runs)</td><td>0x7fff</td><td>0xa6b864d9 (identical to 50 MHz)</td><td class="ok">PASS — but see the 125 MHz caveat</td></tr>
     <tr><td>SPI fault-injection (fault 1)</td><td>caught at post-HALT RD_STATUS, fail_code 0xEE</td><td>0xcb6b9ef1</td><td class="ok">VACUITY-OK (no false pass)</td></tr>
   </table>
   </div>
-  <p>Overall verification depth: 643 benches, formal 32/32 on the ISA-contract subset, 11/11
-  cycle-exact co-sims, 4 base protocols on Zybo hardware plus stretch protocols in sim/co-sim.
+  <p>Overall verification depth (main, <code>v1.5-proven-39-protocols</code>): bench 681/681,
+  formal 37/37, template test 1/1, co-sim 19/19 cycle-exact plus 25/25 expansion decoders/replays,
+  USB enumeration + Observer capture on Zybo hardware.
   The 0xEE code is the vacuity guard working: an injected fault must produce a <em>failing</em> run,
   never a false pass.</p>
 </section>
 
 <section class="card" id="layout">
-  <h2>Labeled layout — the real 512-word die</h2>
+  <h2>Labeled layout — earlier 6&times;4 IMEM-512 die (historical render)</h2>
   <div class="diagram-scroll"><img class="diagram" src="assets/labeled-top-view.svg" data-dark-src="assets/labeled-top-view-dark.svg" alt="Labeled GDS top view, IMEM-512 layout"></div>
-  <p class="caption">Die, core, and SRAM macros at true GDS positions (IMEM-512 run 40699493628);
+  <p class="caption"><strong>Historical render:</strong> die, core, and SRAM macros at true GDS
+  positions for the earlier 6&times;4 IMEM-512 hardening (run 40699493628). The current design is
+  8&times;4 with a third SRAM (<code>u_dram</code>) right of <code>u_tmem</code>; this view and the
+  explorer below predate that move and are not the submitted layout.
   pin ticks at true Metal4.text label anchors (all 45; group-bracketed because anchors are 3.84 &micro;m
   apart). Logic-block outlines are placement regions from the final DEF: solid = 5–95 percentile
   concentration of DEF-attributed cells, dashed = full min/max bbox. The final DEF's component names
@@ -281,7 +301,7 @@ cmd_have:
 </section>
 
 <section class="card" id="explorer">
-  <h2>GDS explorer — the real 512 layout, layer by layer</h2>
+  <h2>GDS explorer — earlier 6&times;4 layout, layer by layer (historical)</h2>
   <div class="fidelity"><strong>Fidelity disclosure — read before interpreting any layer.</strong>
   Top-metal layers (Metal3, Metal4, Metal4.pin, SRAM, DigiBnd, NWell, Recog.diode) are
   <strong>true merged geometry</strong> (snapping only rounds vertices by &le; 0.6 &micro;m).
@@ -358,19 +378,24 @@ cmd_have:
     but the baseline failure was never root-caused and no fix is claimed.</li>
     <li><strong>Observer PULSE mode watches pin 0 only.</strong> Top level ties pin-select to 0.
     EDGE/PATTERN unaffected. Trace saturates at 204, never wraps; TRACE_WM sticky, cleared only by OBS_CLR.</li>
-    <li><strong>Observer hardware capture is the remaining score item, not a chip bug.</strong>
-    Sim/co-sim only (bench <code>tb_observer</code>, 35 checks). <strong>No hardware trace-SRAM
-    capture has ever been demonstrated</strong>: the Zybo harness has no RD_TRACE path (loader: LOAD /
-    VERIFY / GO / TRANSFER / RD_TXFIFO only). The silicon path exists (host 0x07 RD_TRACE, MSR Observer
-    config) but needs a scoped harness build. No board capture is claimed anywhere on this page.</li>
-    <li><strong>USB device stack / 10BASE-T.</strong> Merged USB TX+RX proven; a full device stack is
-    firmware work beyond the shipped image. 10BASE-T is not feasible on-chip and is not claimed.</li>
+    <li><strong>Observer hardware capture is proven on FPGA</strong> (2026-12-22): 54 entries
+    (44 SPI + 10 UART) read back via RD_TRACE, timestamps monotonic, MOSI reconstructed from trace
+    pins, and the SPI cycle delta identical with the Observer off vs on (zero-cycle non-intrusion).
+    Caveat: loopback harness, no external peer.</li>
+    <li><strong>USB HID / 10BASE-T.</strong> Enumeration + EP0 control proven (fabric host peer, not
+    PC enumeration); HID does not fit beside the stack (~596 words). 10BASE-T is not feasible
+    on-chip and is not claimed.</li>
+    <li><strong>DHT22 / quadrature FPGA runs are loopback-incomplete</strong> (no peer drives their
+    input pins in the harness); protocol proof is co-sim against peer models.</li>
   </ul>
 </section>
 
 </main>
 <footer>
-  Tarang (tt_um_pemu) — Jane Street Protocol Emulator ASIC Competition entry. Repo docs:
+  Tarang (tt_um_pemu) — Jane Street Protocol Emulator ASIC Competition entry.
+  <strong>AI disclosure:</strong> built by Prasad Pandit with extensive AI assistance (Jarvis, his
+  Muse personal agent, plus other AI coding tools) under his direction; every claim on this page
+  is gated on a runnable proof (bench / formal / co-sim / FPGA / CI). Repo docs:
   <a href="OPEN_ITEMS_AUDIT.md">open-items audit</a> ·
   <a href="CHARACTERIZED_LIMITS.md">characterized limits</a> ·
   <a href="FIRMWARE.md">firmware</a>. This site is fully static

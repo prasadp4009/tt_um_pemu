@@ -144,9 +144,10 @@ so it can be merged into either form without change.
 
 ## Known divergences / open items
 
-- The website JS simulator (`docs/simulator.html`) does not yet model
-  the DRAM window; MRS/MSR of 0x14–0x16 there read as unallocated.
+- The website JS simulator (`docs/simulator.html`) models the DRAM
+  window since 2026-12-23 (AUTO_INC streaming + turnaround hazard;
+  contents zero-init there vs undefined at hardware power-on).
 - Host-port DRAM preload: not built (see Access scope).
-- Stage-2 consumers (CAN DLC > 2 datapath, USB device buffers) are a
-  separate decision; this addendum only defines the window they will
-  use.
+- Stage-2 consumers landed: CAN DLC 0–8 TX and the USB device stack
+  (descriptors in DRAM) are on main and proven; see
+  `docs/PROVEN_PROTOCOLS.md`.

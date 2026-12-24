@@ -68,7 +68,7 @@
       case "jtag": return Peers.jtagTarget();
       case "swd": return Peers.swdTarget();
       case "ps2": return Peers.ps2Keyboard();
-      case "can": return Peers.canBus();
+      case "can": return Peers.canBus(ex.peerArg ? ex.peerArg[0] : undefined);
       default: return null;
     }
   }

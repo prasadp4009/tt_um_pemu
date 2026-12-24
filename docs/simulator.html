@@ -13,7 +13,7 @@
   <h1>Tarang simulator</h1>
   <p class="tag">Run the chip's firmware in your browser.</p>
   <p>A cycle-exact port of the Tarang-32 golden model (ISA v0.2 + v0.3 9-bit
-  activation) with the as-built RTL divergences: WAIT tsel 2/3 fall back to
+  activation + data-RAM window) with the as-built RTL divergences: WAIT tsel 2/3 fall back to
   256/4096 cycles + CONFIG_ERR (no 65536/1048576 presets, no saturation);
   illegal opcodes, CALL overflow, RET underflow and AND fn=11 are NOP +
   CONFIG_ERR; Observer PULSE watches PIN 0 only; trace SRAM saturates at
@@ -173,6 +173,14 @@
     (bursts coalesce latest-wins). The web simulator follows the golden
     model (same-cycle commit); entry timestamps may therefore sit up to
     a few cycles earlier than the RTL would stamp them.</li>
+    <li><strong>Data RAM window modelled.</strong> <code>DRAM_ADDR</code> /
+    <code>DRAM_DATA</code> / <code>DRAM_CTL</code> (0x14–0x16) follow
+    <code>docs/isa_dram_addendum.md</code> exactly, including AUTO_INC
+    streaming and the write&rarr;read turnaround hazard (stale halfword
+    if you read immediately after an AUTO_INC write — one bubble avoids
+    it). Contents start zeroed here (hardware power-on contents are
+    undefined) and are preserved across Reset within a loaded example.
+    The CAN example runs the current DLC 0–8 firmware.</li>
     <li><strong>STATUS[12] TRACE_WM</strong> is shown in the MRS STATUS
     read (RTL/ISA behaviour); sim.py's sreg_read masks it out, a sim
     quirk that does not affect the SPI/USB validation (neither example
