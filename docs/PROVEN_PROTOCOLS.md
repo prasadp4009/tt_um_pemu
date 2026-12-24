@@ -155,5 +155,5 @@ make -C test/cosim TRACE=/home/jarvis/<name>_trace.bin HEX=$PWD/test/cosim/hex/<
 ```
 
 Baselines that must stay green: Verilator bench 681/681, formal
-37/37, TT template 1/1, existing 18 co-sim cases at their recorded
+37/37, TT template 1/1, existing 19 co-sim cases at their recorded
 cycle counts (see `docs/PROTOCOL_COVERAGE.md` §4).

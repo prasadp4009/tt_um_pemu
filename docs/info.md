@@ -8,7 +8,11 @@ exact clock cycles, `WAIT` returns the number of cycles actually elapsed, and
 `CAP` takes an atomic {timestamp, pins} snapshot. One engine therefore speaks
 many protocols — the personality is the program, not the silicon.
 
-Firmware images are included for **UART, SPI, I²C and 1-Wire**. Programs are
+Firmware images are included for **39 proven protocols** (UART, SPI,
+I²C, 1-Wire, JTAG, SWD, PS/2, CAN TX DLC 0–8, USB low-speed device
+enumeration, WS2812, DMX512, MIDI, LIN, and 25 more — master index in
+`docs/PROVEN_PROTOCOLS.md`), each with an independent wire decoder and
+cycle-exact co-simulation evidence. Programs are
 loaded at run time through a framed 2-wire host port (autobaud, ACK/NACK
 framing; commands load and verify the program SRAM, move data through the
 FIFOs, read the Observer trace, configure, GO/HALT, and report status), so
@@ -23,9 +27,11 @@ has *no* data path to the trace SRAM (structurally checked), so the Observer
 is a trustworthy on-chip logic analyser for the bus the engine is driving:
 generate a protocol with the engine, characterise a peer with the Observer.
 
-Target: 50 MHz clock (20 ns cycle = timestamp resolution). IHP 130 nm
-SG13G2 (CMOS5L) via Tiny Tapeout, 6×4 tiles, 11,416 mapped cells including
-the two foundry SRAM macros (256×32 program memory, 1024×8 trace memory).
+Target: 50 MHz clock (20 ns cycle = timestamp resolution; ≤43.6 MHz
+guarantees setup at the slow corner — see README timing note). IHP
+130 nm SG13G2 (CMOS5L) via Tiny Tapeout, 8×4 tiles
+(1724.16 × 710.64 µm), three foundry SRAM macros (512×32 program
+memory, 1024×8 trace memory, 512×32 data RAM).
 
 ## How it works
 
@@ -33,8 +39,9 @@ Three blocks, one contract: cycle-exact timing, no hidden stalls.
 
 - **PE (protocol engine)** — single-cycle, non-pipelined core; 16 × 16-bit
   registers; 24 opcodes (pin ops, SLEEP/WAIT/CAP timing ops, ALU, branches,
-  CALL/RET, host FIFO PUSH/PULL, observer config via MRS/MSR). Fetches from
-  the 256×32 program SRAM. Per-instruction delay field (0–31 cycles) makes
+  CALL/RET, host FIFO PUSH/PULL, observer + data-RAM config via
+  MRS/MSR). Fetches from the 512×32 program SRAM; payload buffering in
+  the 512×32 data RAM behind the DRAM_ADDR/DATA/CTL window. Per-instruction delay field (0–31 cycles) makes
   bit timing a compile-time property of the firmware.
 - **Observer** — independent trigger + capture engine: 2-flop pin
   synchroniser, edge/pattern/pulse trigger qualifiers, prescaler, watermark
@@ -67,21 +74,24 @@ Simulation (no hardware needed):
   verifies the read-back bit-exact, runs it, and checks the pins: one CS#
   pulse containing exactly 16 SCLK rising edges with MOSI = `0xA5, 0x3C`:
   `cd test && make -B`
-- Full verification regression (independent of the TT test): 32 SymbiYosys
-  formal proofs of the timing contract, an Icarus X-propagation check, four
-  Verilator block benches (599 checks), and cycle-exact co-simulation of all
-  four firmware images against the ISA golden model:
-  `bash test/regress.sh`
+- Full verification regression (independent of the TT test): 37 formal
+  proofs, Verilator benches (681/681 checks), and cycle-exact
+  co-simulation (19/19 cases plus 25/25 expansion-protocol decoders and
+  replays) against the ISA golden model — commands in
+  `docs/PROVEN_PROTOCOLS.md` (Reproduce) and the README.
 
-Hardware validation was done on a Digilent Zybo (Zynq-7010) with the actual
-`tt_um_pemu` top wrapped for FPGA (`fpga/`): SPI passed end-to-end at 50,
-100 and 150 MHz; UART, I²C and 1-Wire passed load/verify/run/signature
-checks at 50 and 100 MHz; fault injection on all four protocols produced a
-fail, never a false pass. **Known anomaly:** SPI at exactly 125 MHz fails
-deterministically (13/15 milestones, fail code 0x13) on the Zybo build —
-reproduced on two builds, while 150 MHz passes, so it is not an fmax limit;
-root cause is in the Zybo clocking/pin path, not the ASIC RTL (which is
-specified and verified at 50 MHz).
+Hardware validation was done on a Digilent Zybo Z7-10 with the actual
+`tt_um_pemu` top wrapped for FPGA (`fpga/`) at 50 MHz: SPI, UART, I²C,
+1-Wire, USB device-stack enumeration (against a fabric host peer),
+Observer trace capture (54 entries, zero-cycle non-intrusion), and 23
+of 25 expansion protocols passed load/verify/run/signature checks
+(DHT22 and quadrature are loopback-incomplete — no peer drives their
+input pins). Fault injection produces a fail, never a false pass.
+**Known anomaly:** SPI at 125 MHz is observed, not guaranteed (an
+earlier baseline failed deterministically there; the current build
+passed twice with the identical signature; root cause unproven). The
+ASIC is specified and verified at 50 MHz nominal, ≤43.6 MHz for
+slow-corner setup guarantee.
 
 ## External hardware
 

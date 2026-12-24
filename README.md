@@ -4,7 +4,7 @@
 
 **A programmable protocol-emulator ASIC with an independent on-chip logic
 analyser, for the Jane Street Protocol Emulator ASIC Competition**
-(Tiny Tapeout, IHP 130 nm SG13G2 / CMOS5L, 6×4 tiles, submission deadline
+(Tiny Tapeout, IHP 130 nm SG13G2 / CMOS5L, 8×4 tiles, submission deadline
 18 January 2027).
 
 Tarang does not hard-wire a protocol. It executes firmware in a 32-bit
@@ -26,10 +26,15 @@ and a peer's.
 > protocol characteriser on the same die, with a formally specified timing
 > contract.
 
-📖 **Companion website (this repo, GitHub Pages-ready):**
-[docs/](docs/) — architecture, full spec, protocol matrix, waveforms,
-example code, FPGA test evidence, and an interactive GDS explorer with
-a 3D exploded-stack view of the real 512-word layout.
+📖 **Companion website (live):**
+[prasadp4009.github.io/tt_um_pemu](https://prasadp4009.github.io/tt_um_pemu/)
+— architecture, full spec, protocol matrix, waveforms, example code,
+FPGA test evidence, an
+[interactive simulator](https://prasadp4009.github.io/tt_um_pemu/simulator.html)
+(run the actual firmware in your browser), and a GDS explorer with a
+3D exploded-stack view. (The explorer renders the earlier 6×4
+IMEM-512 layout; the current 8×4 + data-RAM layout is labelled as
+such where it differs — see the layout section.)
 
 ## What Tarang is
 
@@ -63,7 +68,7 @@ capture.
 
 ![System architecture](docs/assets/diagram-architecture.svg)
 
-- **PE core (`u_pe`)** — Tarang-32 engine: 16 × 16-bit GPRs, 20 special
+- **PE core (`u_pe`)** — Tarang-32 engine: 16 × 16-bit GPRs, 23 special
   registers (MRS/MSR), ALU + flags, CALL/RET stack, TX/RX FIFOs
   (16 × 16-bit each), 9-bit PC under the v0.3 note.
 - **Observer (`u_obs`)** — independent trace engine: EDGE / PATTERN /
@@ -78,7 +83,10 @@ capture.
   synchronizer feeding both the PE and the Observer.
 - **SRAMs** — `u_imem`: 512 × 32-bit instruction memory;
   `u_tmem`: 1024 × 8-bit trace memory (204 entries × {timestamp[31:0],
-  pins[7:0]}).
+  pins[7:0]}); `u_dram`: 512 × 32-bit data RAM (2 KiB) behind the
+  `DRAM_ADDR`/`DRAM_DATA`/`DRAM_CTL` sreg window
+  ([addendum](docs/isa_dram_addendum.md)) — payload buffering for
+  CAN DLC 0–8, USB descriptors, WS2812/DMX frames, and friends.
 
 ![Die and tiles](docs/assets/diagram-die-tiles.svg)
 
@@ -121,21 +129,20 @@ firmware notes: [docs/FIRMWARE.md](docs/FIRMWARE.md) ·
 characterized limits: [docs/CHARACTERIZED_LIMITS.md](docs/CHARACTERIZED_LIMITS.md) ·
 open-items audit: [docs/OPEN_ITEMS_AUDIT.md](docs/OPEN_ITEMS_AUDIT.md).
 
-## Specification (IMEM-512, the submittable design)
+## Specification (8×4 + data RAM, the submittable design)
 
 | | |
 |---|---|
-| Die | **1289.28 × 710.64 µm** (916,214 µm²) — exactly 6×4 tiles, 0 µm² overflow; per-tile unit 214.88 × 177.66 µm |
-| Core | 1283.52 × 703.08 µm (902,417 µm²) |
-| Utilisation | **41.4 %** instance (31.6 % stdcell); 16,635 placed stdcells + 2 SRAM macros |
-| SRAMs | `u_imem` 512×32, 416.64 × 191.57 µm @ (205.68, 3.78), FS · `u_tmem` 1024×8, 146.88 × 336.69 µm @ (1127.36, 3.78), FS |
-| Power (typical) | **6.56 mW** (internal 5.50 + switching 1.02 + leakage 0.034) |
-| Clock | 50 MHz nominal (20 ns cycle = timestamp resolution); **≤ 43.8 MHz for guaranteed setup across all corners** (see timing note) |
-| Timing | Typical setup slack **+5.713 ns**; fast **+8.578 ns**; slow-corner (1.08 V, 125 °C) setup WNS **−2.824 ns**, TNS −157.48 ns, **112 violators** — all on the IMEM fetch path (`u_imem/A_DOUT[17]`, plus 2 reg-out from `A_DOUT[18]`); hold clean at all corners |
+| Die | **1724.16 × 710.64 µm** (1,225,245 µm²) — exactly 8×4 tiles; per-tile unit 215.52 × 177.66 µm |
+| Utilisation | **37.9 %** instance (24.9 % stdcell) with data RAM fitted (8×4 before DRAM: 30.8 % / 22.5 %); 3 SRAM macros |
+| SRAMs | `u_imem` 512×32 @ (205.68, 3.78), FS · `u_tmem` 1024×8 @ (1127.36, 3.78), FS · `u_dram` 512×32 @ (1295.96, 3.78), FS |
+| Power (typical) | **6.74 mW** (8×4 + data-RAM hardening) |
+| Clock | 50 MHz nominal (20 ns cycle = timestamp resolution); **≤ 43.6 MHz for guaranteed setup across all corners** (see timing note) |
+| Timing | Slow-corner (1.08 V, 125 °C) setup WNS **−2.932 ns** on the 8×4 + data-RAM hardening — all violators on the IMEM fetch path, none from `u_dram`; typical/fast corners meet 50 MHz with margin; hold clean |
 | Pins | **24** (ui 8 + uo 8 + uio 8), no analog pins; plus clk, rst_n, ena, VPWR, VGND |
 | Program memory | 512 × 32-bit (v0.3); host loader accepts the full 16-bit base address, span ≤ 512 words, wire format unchanged (frames ≤ 63 words) |
 | Trace memory | 1024 × 8-bit = 204 entries × {timestamp[31:0], pins[7:0]}; pointer saturates at 204, never wraps |
-| Registers | 16 × 16-bit GPRs; 20 special registers (MRS/MSR) |
+| Registers | 16 × 16-bit GPRs; 23 allocated special registers (MRS/MSR, incl. DRAM window 0x14–0x16) |
 | FIFOs | TX and RX, 16 × 16-bit each, via PUSH/PULL |
 | Host port | 2-wire framed serial (autobaud, ACK/NACK); LOAD_IMEM / VERIFY_IMEM / WR_CFG / RD_CFG / WR_RXFIFO / RD_TXFIFO / RD_TRACE / RD_STATUS / GO / HALT_REQ |
 | Sign-off | GDS ✅ · precheck 9/9 ✅ · LVS "Circuits match uniquely" ✅ · KLayout DRC 0 errors ✅ · antenna 0 ✅ · worst IR drop 0.128 mV ✅ |
@@ -145,8 +152,8 @@ open-items audit: [docs/OPEN_ITEMS_AUDIT.md](docs/OPEN_ITEMS_AUDIT.md).
 
 The slow-corner setup violation is the one genuine silicon-risk item,
 and it is characterised, not hidden. At the slow corner the IMEM
-fetch-path net cannot meet a 20 ns cycle: worst slack −2.824 ns, which
-implies a slow-corner fmax of ≈ 43.8 MHz. **Guidance: run at ≤ 43.8 MHz
+fetch-path net cannot meet a 20 ns cycle: worst slack −2.932 ns, which
+implies a slow-corner fmax of ≈ 43.6 MHz. **Guidance: run at ≤ 43.6 MHz
 if setup must be guaranteed at the slow corner; 50 MHz is met with
 margin at typical and fast corners only.** The competition sets no clock
 target, and GDS, LVS, DRC, antenna, and IR-drop all pass. A timing-closure
@@ -166,12 +173,16 @@ is out of scope for this submission and would need a new hardening round.
 Example firmware pin map (SPI image): SCLK = PIN2, MOSI = PIN3, CS# =
 PIN5, MISO = PIN0. (USB image: D+ = PIN0, D− = PIN1.)
 
-## Labeled layout — the real 512-word die
+## Labeled layout — the earlier 6×4 IMEM-512 die (historical render)
 
 ![Labeled top view](docs/assets/labeled-top-view.svg)
 
-*Die, core, and SRAM macros at true GDS positions (IMEM-512 run
-40699493628); pin ticks at true Metal4.text label anchors. Logic-block
+*Die, core, and SRAM macros at true GDS positions for the earlier
+6×4 IMEM-512 hardening (run 40699493628) — the current design is
+8×4 with a third SRAM (`u_dram`) to the right of `u_tmem`; this
+render and the website explorer predate that move and are kept as a
+labelled historical view, not as the submitted layout. Pin ticks at
+true Metal4.text label anchors. Logic-block
 outlines are placement regions derived from the final DEF — see the
 method note in the image. The standard-cell sea is interleaved, so the
 regions overlap; that overlap is real, not a drawing error. An
@@ -213,7 +224,7 @@ on Zybo, VERIFY counts are SPI 71, UART 125, I²C 209, 1-Wire 132 words
 | USB low-speed RX | 63-word standalone loop decodes 7/7 packet types (golden model only) | ⚠️ Partial — loop proven, not integrated (see below) |
 | USB merged TX+RX | **299-word** single image on the 512 build; 301-word variant proves chunk-base load/verify on Zybo | ✅ Proven (sim + co-sim + Zybo) |
 | USB low-speed **device stack** | **506-word** enumeration firmware (`firmware/usb/usb_stack.asm`): EP0 control transfers, GET_DESCRIPTOR (device/config/string from DRAM), SET_ADDRESS, SET/GET_CONFIGURATION, GET_STATUS, STALL on unsupported/class requests, bus-reset address reset; scripted-host enumeration + negative cases (wrong address, bad CRC5/CRC16, unsupported → STALL) verified packet-by-packet by an independent wire decoder, 128 packets, co-sim 326,997 cycles cycle-exact | ✅ Proven (sim + co-sim + **FPGA enumeration vs fabric host peer**, see below) |
-| 10BASE-T Ethernet | Manchester half-bit 2.5 cycles on the 20 ns grid (±10 ns jitter vs ±5.5 ns 802.3 limit); exact Manchester needs a 100 MHz grid vs the ~43.8 MHz slow-corner ceiling; needs an analog PHY, not digital GPIO | ❌ **Not feasible on-chip — not claimed** (external-PHY-over-MII would work as a system, but that is not an ISA achievement) |
+| 10BASE-T Ethernet | Manchester half-bit 2.5 cycles on the 20 ns grid (±10 ns jitter vs ±5.5 ns 802.3 limit); exact Manchester needs a 100 MHz grid vs the ~43.6 MHz slow-corner ceiling; needs an analog PHY, not digital GPIO | ❌ **Not feasible on-chip — not claimed** (external-PHY-over-MII would work as a system, but that is not an ISA achievement) |
 
 **USB, stated carefully.** Merged TX+RX in one 299-word image is proven,
 and so is a real enumerating low-speed *device stack* in 506 words:
@@ -396,7 +407,7 @@ chip deviation (see Limitations and the audit).
 6. **Reload.** Program reload on reselect is supported: halt, reload
    via LOAD_IMEM, re-verify, GO. No power cycle is needed.
 7. **Clock.** Nominal 50 MHz; for guaranteed setup across all corners,
-   run at ≤ 43.8 MHz (see the timing note above). Timestamp resolution
+   run at ≤ 43.6 MHz (see the timing note above). Timestamp resolution
    is one clock cycle at whatever clock you run.
 
 ## How it is tested on FPGA (Zybo)
@@ -410,7 +421,9 @@ three-stage equivalence methodology:
    there first.
 2. **Cycle-exact RTL co-sim** — RTL traces are replayed against golden
    traces and must match cycle-for-cycle (SPI 855/855, UART 8,747
-   cycles, USB merged 6,297 cycles, and 11/11 co-sim cases overall).
+   cycles, USB merged 6,297 cycles, USB device-stack enumeration
+   326,997 cycles; 19/19 co-sim cases on main, plus 25/25
+   expansion-protocol decoder + replay cases).
 3. **Zybo hardware** — the image is loaded over the host port into the
    FPGA build, run against a peer harness, and checked by milestones +
    a run signature. The harness loader implements LOAD / VERIFY / GO /
@@ -436,9 +449,15 @@ The 0xEE code deserves one sentence: an injected fault must produce a
 catches it via the diagnostic drain (T_DG) — that is the vacuity guard
 working, not a chip failure.
 
-Overall verification depth (all stages): 643 benches, formal 32/32 on
-the ISA-contract subset, 11/11 cycle-exact co-sims, 4 base protocols on
-Zybo hardware plus stretch protocols in sim/co-sim.
+Overall verification depth (all stages, main @ `v1.5-proven-39-protocols`):
+bench **681/681**, formal **37/37**, Tiny Tapeout template test 1/1,
+co-sim **19/19 cycle-exact** plus **25/25** expansion-protocol wire
+decoders and RTL replays, USB enumeration and Observer capture proven
+on Zybo hardware, and 23 of the 25 expansion protocols FPGA-passed
+(DHT22 and quadrature are loopback-incomplete — no peer drives their
+input pins in the harness; their protocol proof is co-sim against peer
+models). Full per-protocol evidence:
+[docs/PROVEN_PROTOCOLS.md](docs/PROVEN_PROTOCOLS.md).
 
 ## Honest limitations — what this chip does not do
 
@@ -461,9 +480,9 @@ timing guidance above, the T17 decision item below, and these limits.
   never run on the Zybo: the board harness has no transceiver or peer
   node and ties undriven pins to 0 (permanently dominant bus), so the
   evidence is golden-model + RTL co-sim with an independent wire
-  decoder, not hardware. The website simulator's CAN example still
-  embeds the old DLC ≤ 2 firmware (the JS simulator does not model
-  the data-RAM window yet).
+  decoder, not hardware. (The website simulator now models the
+  data-RAM window and its CAN example runs this same DLC 0–8
+  firmware.)
 - **UART TX host starvation blocks.** If the host declares N data bytes
   but stops supplying them, the firmware waits in its receive-ready
   loop for the next word. It does not time out and does not push 0xFFFD
@@ -532,10 +551,12 @@ timing guidance above, the T17 decision item below, and these limits.
 - **Formal competition entry** — the Jane Street submission form is not
   yet published; deadline 18 January 2027. The entry itself is the
   submitter's step, and a perfect chip with no entry scores zero.
-- **GitHub Pages / viewer job** — CI is green on gds, precheck,
-  gl_test, test, and docs; the viewer job fails only because Pages is
-  not enabled on this private repo. That toggle is the submitter's
-  settings call and is deliberately not changed here.
+- **Layout renders** — the labeled layout, GDS explorer, and 3D stack
+  render the earlier 6×4 IMEM-512 hardening, not the current 8×4 +
+  data-RAM layout. They are labelled historical wherever they appear;
+  regenerating them from the current GDS is an open presentation item,
+  not a design item. The website and viewer are live (repo public,
+  Pages enabled).
 - **Phase 7 verification depth** (formal timing contract,
   constrained-random, agentic campaign) — queued, not started; it adds
   depth to already-strong evidence, not existence.
@@ -557,15 +578,53 @@ timing guidance above, the T17 decision item below, and these limits.
 | `docs/open-items/test_spi_checker_fix.patch` | The test_spi checker fix (57→58, 407→408) as a patch record |
 | `docs/` (site) | Static website: `index.html` + `assets/` (diagrams, layers.json, explorer + 3D view) |
 | `docs/assets/generate_diagrams.py` | Generator for every SVG in this README and the site |
-| `test/` | Verilator benches (643 checks), formal properties, co-sim harness |
+| `test/` | Verilator benches (681 checks), formal properties (37/37), co-sim harness |
 | `fpga/` | Zybo port: harness RTL, loader, `test512` logs + bitstreams |
 
 ## Status
 
-- **Design:** IMEM-512, flow-complete and proven (GDS green, precheck
-  9/9, gl_test green, docs green). The 256-word baseline is tagged
-  `v1.0-proven-256` as the rollback point.
+- **Design:** 8×4 + data RAM, flow-complete and proven — main tagged
+  `v1.5-proven-39-protocols` (bench 681/681, formal 37/37, co-sim
+  19/19 + 25/25, GDS + precheck + gl_test + docs + test + Pages all
+  green; RTL unchanged since the data-RAM hardening). Earlier tags:
+  `v1.4-proven-observer`, `v1.3-proven-usb-stack`,
+  `v1.2-proven-protocols`, `v1.1-proven-dram`, `v1.0-proven-8x4`.
 - **Submission:** formal entry form not yet published by Jane Street
-  (deadline 18 January 2027); viewer/Pages toggle is the submitter's
-  call; nothing in this branch merges to `main` or changes repo
-  visibility on its own.
+  as of 2026-12-23 (deadline 18 January 2027, 23:59 AoE); checklist
+  in [docs/SUBMISSION.md](docs/SUBMISSION.md). Repo is public and the
+  website is live.
+
+## Reproduce the proofs
+
+- **Master index:** [docs/PROVEN_PROTOCOLS.md](docs/PROVEN_PROTOCOLS.md)
+  — every protocol with firmware path, hex, wire decoder, co-sim
+  cycles, proof level, and reproduce commands.
+- **Bench + formal + co-sim:** `bash test/run_verilator.sh all`
+  (681 checks), `test/formal/gen/run_all.sh` (37 proofs), and the
+  co-sim replay commands in the master index (19 cases + 25 expansion
+  decoders/replays). (`test/regress.sh` is an older starklabs-local
+  wrapper whose stage counts predate the current gate.)
+- **Tiny Tapeout template test:** `cd test && make -B`.
+- **Golden model / assembler:** `firmware/tools/sim.py`,
+  `firmware/tools/asm.py`; per-protocol tests in `firmware/tests/`.
+- **FPGA (Zybo Z7-10):** `fpga/` harness + loader; expansion sweep
+  `fpga/run_fpga_sweep.sh`, results
+  `fpga/logs/fpga_sweep_2026-12-22.csv`.
+- **Browser simulator:** no install —
+  [run the firmware in your browser](https://prasadp4009.github.io/tt_um_pemu/simulator.html).
+- **Hardening:** GitHub Actions `gds` workflow (LibreLane, CMOS5L) —
+  badges at the top of this README; precheck + gl_test included.
+
+## AI disclosure
+
+This entry was built by Prasad Pandit with extensive AI assistance
+(Jarvis, his Muse personal agent, plus other AI coding tools):
+architecture exploration, RTL/firmware drafting, verification
+campaigns, FPGA bring-up, and documentation were AI-assisted under
+his direction, with every claim in this README gated on a runnable
+proof (bench / formal / co-sim / FPGA / CI) rather than on the
+assistant's say-so. The design decisions, scope calls, and the
+pass bar — proven on FPGA, full functionality check, all stages
+green — are his.
+
+

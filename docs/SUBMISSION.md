@@ -1,0 +1,97 @@
+# Tarang — Submission Checklist (Jane Street Protocol Emulator ASIC Competition)
+
+*Prepared 2026-12-23. Nothing here submits anything; the entry itself
+is Prasad's step. Rows marked ☐ flip as parallel work merges.*
+
+## Deadline and form status
+
+- **Deadline: 18 January 2027, 23:59 AoE** (Anywhere on Earth).
+  Winners early Feb 2027 (~4 designs), March 2027 CMOS5L shuttle.
+- **Final submission form: not yet published** as of 2026-12-23.
+  Both official pages still say it will be added "closer to the
+  deadline" (checked 2026-12-23):
+  - Jane Street announcement:
+    <https://blog.janestreet.com/protocol-emulator-asic-competition/>
+  - Tiny Tapeout competition page:
+    <https://www.tinytapeout.com/competitions/jane-street-tt-protocol-emulator/>
+- Sign-up (2026-09-27) is the notification channel for the form link.
+  Watch that inbox; also re-check both pages weekly from 2027-01-04.
+- What the form will ask for (per announcement FAQ): link to the
+  **public repository** with RTL, tests, and a passing GDS/precheck
+  from the Tiny Tapeout flow, plus architecture/ISA documentation,
+  assembler/toolchain with example programs, and a verification
+  write-up. All of those exist in this repo today.
+
+## Judge first-look links (keep these green and current)
+
+1. Repo: <https://github.com/prasadp4009/tt_um_pemu> — README leads
+   with the debugger's-chip positioning, 39-protocol index link,
+   honest timing note, limitations, reproduce commands, AI disclosure.
+2. Website: <https://prasadp4009.github.io/tt_um_pemu/>
+3. Simulator: <https://prasadp4009.github.io/tt_um_pemu/simulator.html>
+   (actual firmware in-browser; CAN example = current DLC 0–8
+   data-RAM firmware; DRAM window modelled incl. hazard).
+4. Master proof index: `docs/PROVEN_PROTOCOLS.md`.
+5. Datasheet: `docs/info.md` (Tiny Tapeout renders this).
+6. Viewer: `docs/viewer/` on the site.
+
+## Current proven state (main)
+
+- Main tagged `v1.5-proven-39-protocols`: 8×4 + data RAM, CAN DLC 0–8
+  TX, USB low-speed enumeration (FPGA, fabric host peer), Observer
+  capture (FPGA, zero-cycle non-intrusion), 39 protocols
+  (23/25 expansion FPGA-passed; DHT22 + quadrature loopback-incomplete).
+- Gate: bench 681/681, formal 37/37, template 1/1, co-sim 19/19 +
+  25/25 decoders/replays, CI docs/test/gds+precheck+gl_test/Pages green.
+- RTL (`src/`) unchanged since the data-RAM hardening; every merge
+  since has been firmware/docs/harness only.
+
+## In flight (flip rows at merge — do not claim early)
+
+- ☐ CAN RX receiver-to-DRAM (`dev/can-rx`) — until merged, CAN is
+  TX-only everywhere in the docs.
+- ☐ Fabric peers for DHT22 + quadrature (`dev/fabric-peers`) — until
+  merged, both stay "loopback-incomplete" in the index/README/site.
+- ☐ This submission-prep branch (`dev/submission-prep`) — README/site/
+  datasheet truth pass, JS DRAM model, this checklist.
+
+## Final gate before submitting (on the exact submission commit)
+
+1. Merge all approved branches; no unmerged claim anywhere in docs.
+2. Full gate: bench 681/681, formal 37/37, template 1/1, co-sim
+   19/19 identical counts + 25/25, FPGA spot (SPI 0xa6b864d9,
+   Observer 0xf22e4fa3, USB enumeration 0xf84f507f).
+3. Push main; verify CI docs/test/gds+precheck+gl_test/Pages green
+   on that commit (GDS ~2 h — start early, not deadline day).
+4. Tag the submission commit (proposed `v2.0-submission`); submit
+   that tag/commit link if the form allows pinning.
+5. Click through README → website → simulator → viewer as a judge
+   would, desktop + phone; fix any dead link or stale number.
+6. Confirm AI disclosure present (README + site footer) and wording
+   still accurate.
+7. Submit via the official form when published; screenshot/record
+   the confirmation. **Target: submit by 2027-01-15**, three days
+   early, to absorb form/CI surprises.
+
+## Known presentation gaps (decisions for Prasad)
+
+- Layout renders / GDS explorer / 3D stack show the earlier 6×4
+  IMEM-512 hardening, now labelled historical everywhere. Regenerating
+  from the current 8×4 + DRAM GDS is the main remaining polish item.
+- `test/regress.sh` stage counts predate the current gate (noted in
+  README reproduce section); updating it is optional polish.
+- Display-name collision: another public project uses "Tarang";
+  repo name `tt_um_pemu` is fixed by Tiny Tapeout convention.
+- T17 WAIT tsel 2/3 ruling, HID trim, second-PE study: parked,
+  documented limitations — not submission blockers.
+
+## Rules reminders (from the announcement)
+
+- 8×4 tiles max; smaller allowed but winners take a full 8×4 slot —
+  designs that make the most of the area are favoured. Tarang fills
+  8×4 (data RAM in the extra area).
+- Open-source, general-purpose, reprogrammable after fabrication.
+- SRAM macros allowed; no clock target (50 MHz nominal, ≤43.6 MHz
+  slow-corner guidance stated honestly).
+- Judging emphasises unique functionality, novel design/verification,
+  and flexibility over protocol count.
