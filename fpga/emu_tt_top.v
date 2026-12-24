@@ -225,6 +225,32 @@ module emu_tt_top (
         .rx_packets(peer_rx_packets_w),
         .signature(peer_signature_w)
     );
+`elsif DHT22_PEER_MODE
+    // DHT22 fabric peer on logical pin0: open-drain bus with pull-up.
+    // Any drive-low wins, else the bus reads high. Other pins loopback.
+    wire peer_done_w;
+    wire dht_drive_low_w;
+    dht22_peer u_dht22_peer (
+        .clk(test_clk), .rst_n(loader_rst_n),
+        .dut_drive_low(uio_oe_w[0] && !uio_out_w[0]),
+        .drive_low(dht_drive_low_w), .done(peer_done_w)
+    );
+    assign uio_in_w = {(uio_out_w[7:1] & uio_oe_w[7:1]),
+                       ~((uio_oe_w[0] && !uio_out_w[0]) ||
+                         dht_drive_low_w)};
+`elsif QUADRATURE_PEER_MODE
+    // Quadrature fabric peer: A=pin1, B=pin2 Gray sequence; pin0 and
+    // the rest loopback.
+    wire peer_done_w;
+    wire enc_a_w, enc_b_w;
+    quadrature_peer u_quad_peer (
+        .clk(test_clk), .rst_n(loader_rst_n),
+        .dut_pin0_oe(uio_oe_w[0]), .dut_pin0_out(uio_out_w[0]),
+        .enc_a(enc_a_w), .enc_b(enc_b_w), .done(peer_done_w)
+    );
+    assign uio_in_w = {(uio_out_w[7:3] & uio_oe_w[7:3]),
+                       enc_b_w, enc_a_w,
+                       (uio_out_w[0] & uio_oe_w[0])};
 `else
     // TT pad loopback: undriven pins read as 0; driven pins self-read back
     // (the SPI firmware self-reads a driven pin).
@@ -272,6 +298,16 @@ module emu_tt_top (
         .peer_tx_packets(peer_tx_packets_w),
         .peer_rx_packets(peer_rx_packets_w),
         .peer_signature(peer_signature_w),
+`elsif FABRIC_PEER_MODE
+        .peer_start   (),
+        .peer_done    (peer_done_w),
+        .peer_pass    (1'b0),
+        .peer_fail_code(8'd0),
+        .peer_fail_reason(4'd0),
+        .peer_stage_mask(5'd0),
+        .peer_tx_packets(8'd0),
+        .peer_rx_packets(8'd0),
+        .peer_signature(32'd0),
 `else
         .peer_start   (),
         .peer_done    (1'b0),

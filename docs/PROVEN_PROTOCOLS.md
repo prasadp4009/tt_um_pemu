@@ -22,9 +22,17 @@ on hardware at 50 MHz, milestones + loader signature compared against
 an RTL-sim pre-check of the identical harness+loopback. 23/25 PASS
 (milestones 0x03ff, signature bit-identical sim vs FPGA). DHT22 and
 quadrature cannot complete under pad loopback (no peer drives the
-input pin; firmware waits, loader HALT poll exhausts, fail 0xEE,
-milestones 0x01ff) — FPGA and sim agree exactly, so hardware behavior
-is proven identical; their protocol proof remains co-sim vs peer model.
+input pin), so they were closed 2026-12-23 with fabric peers
+(`fpga/fabric_peers.v`, same payload/sequence/timings as the co-sim
+peer models): DHT22 sensor frame on pin0 and quadrature Gray sequence
+on pins1/2, with the loader checking the exact result words in fabric
+(milestones 0x7fff, signatures bit-identical sim vs FPGA; addendum
+rows at the end of `fpga/logs/fpga_sweep_2026-12-22.csv`). Caveat, as
+with the USB host peer: fabric peer, no physical sensor/encoder —
+proven is spec-timed peer interaction + exact decoded values on
+hardware. A corrupted-checksum DHT22 frame is reported checksum
+not-ok (sim negative, loader vacuity-checked). Expansion sweep is
+now 25/25 FPGA PASS.
 Peer-model rows that PASS on FPGA (HX711, QSPI, SMBus, SD-SPI, SPI
 flash, LoRa, nRF24, CC1101) prove the firmware executes and completes
 on hardware with loopback inputs (MISO = own MOSI etc.); the peer
@@ -88,10 +96,10 @@ deterministically, not committed — see Reproduce).
 | RC-5 IR TX (36 kHz carrier) — FPGA ✓ | 46 | 1,245,053 | 14 bits Manchester, toggle/addr 0x05/cmd 0x0C, carrier 1389 cyc | RC-5 |
 | DShot600 — FPGA ✓ | 72 | 6,731 | Throttle 1000, CRC nibble verified, bit 83.33 cyc, T1H 62/T0H 31 | DShot |
 | SENT TX — FPGA ✓ | 88 | 27,837 | Sync 56 ticks, status+3 data nibbles, J2716 CRC-4 verified, tick 150 cyc | SAE J2716 |
-| DHT22 host read — FPGA loopback-incomplete (no peer) | 76 | 241,601 | Start 1 ms open-drain, peer 40 bits → 45.2 %RH, 23.5 °C, checksum ok | DHT22/AM2302 |
+| DHT22 host read — FPGA ✓ (fabric peer) | 76 | 241,601 | Start 1 ms open-drain, peer 40 bits → 45.2 %RH, 23.5 °C, checksum ok | DHT22/AM2302 |
 | Servo PWM — FPGA ✓ | 43 | 3,000,062 | 50 Hz frames, pulses 1.0/1.5/2.0 ms exact | RC servo |
 | Stepper step/dir — FPGA ✓ | 41 | 305,035 | 12 steps 2 kHz, 100 µs pulses, DIR 8 fwd + 4 rev | Step/dir |
-| Quadrature decode — FPGA loopback-incomplete (no peer) | 50 | 10,440 | 48 Gray transitions, 8 CW + 4 CCW detents, net +16 | Quadrature |
+| Quadrature decode — FPGA ✓ (fabric peer) | 50 | 10,440 | 48 Gray transitions, 8 CW + 4 CCW detents, net +16 | Quadrature |
 | Wiegand 26-bit TX — FPGA ✓ | 83 | 325,171 | Facility 0x2A card 0x1234, even/odd parity, 50 µs pulses | Wiegand |
 | HX711 read — FPGA ✓ | 64 | 2,548 | 24-bit 0x0ABCDE MSB-first, 25 SCK pulses (gain 128) | HX711 |
 

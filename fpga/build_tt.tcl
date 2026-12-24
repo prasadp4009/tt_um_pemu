@@ -9,6 +9,8 @@
 #   any other <proto> with test/cosim/hex/<proto>.hex -> GENERIC_MODE: LOAD/VERIFY/GO/HALT + signature only
 #   usb_stack -> GENERIC_MODE+USB_STACK_MODE: descriptor preload + fabric USB host peer enumeration
 #   observer -> GENERIC_MODE+OBSERVER_MODE: RD_TRACE dump + in-fabric trace checks
+#   dht22/quadrature -> GENERIC_MODE+FABRIC_PEER_MODE+<proto>_PEER_MODE:
+#             fabric peer (fpga/fabric_peers.v) + exact result checks
 #
 # Top: fpga/emu_tt_top.v ; DUT: the real Tiny Tapeout wrapper src/tt_um_pemu.v ;
 # loader: fpga/emu_tt_loader.v (replicates test/test.py);
@@ -66,12 +68,18 @@ set proj fpga/proj_tt_${FREQ}
 create_project -force -part xc7z010clg400-1 tt_emu $proj
 
 # RTL: TT loader + TT top + BRAM models + the real TT wrapper (SystemVerilog)
-read_verilog [glob fpga/emu_tt_loader.v fpga/emu_tt_top.v fpga/usb_ls_host_peer.v fpga/sram_emu.v]
+read_verilog [glob fpga/emu_tt_loader.v fpga/emu_tt_top.v fpga/usb_ls_host_peer.v fpga/fabric_peers.v fpga/sram_emu.v]
 read_verilog -sv [glob src/tt_um_pemu.v src/tt_um_pemu_pe.v src/tt_um_pemu_host.v src/tt_um_pemu_observer.v]
 set_property file_type SystemVerilog [get_files [glob src/tt_um_pemu*.v]]
 if {$PROTO eq "observer"} {
     set_property verilog_define {GENERIC_MODE=1 OBSERVER_MODE=1} [get_filesets sources_1]
     puts "INFO: GENERIC_MODE=1 OBSERVER_MODE=1 defined for '$PROTO' build"
+} elseif {$PROTO eq "dht22"} {
+    set_property verilog_define {GENERIC_MODE=1 FABRIC_PEER_MODE=1 DHT22_PEER_MODE=1} [get_filesets sources_1]
+    puts "INFO: GENERIC_MODE+FABRIC_PEER_MODE+DHT22_PEER_MODE defined for '$PROTO' build"
+} elseif {$PROTO eq "quadrature"} {
+    set_property verilog_define {GENERIC_MODE=1 FABRIC_PEER_MODE=1 QUADRATURE_PEER_MODE=1} [get_filesets sources_1]
+    puts "INFO: GENERIC_MODE+FABRIC_PEER_MODE+QUADRATURE_PEER_MODE defined for '$PROTO' build"
 } elseif {$PROTO eq "usb_stack"} {
     set_property verilog_define {GENERIC_MODE=1 USB_STACK_MODE=1} [get_filesets sources_1]
     puts "INFO: GENERIC_MODE=1 USB_STACK_MODE=1 defined for '$PROTO' build"
