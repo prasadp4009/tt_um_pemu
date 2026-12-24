@@ -19,6 +19,13 @@
 ;                     ID field: TXD stays recessive, frame aborts, PUSH
 ;                     0xFFA0, `evt 0`, loop. If not lost, completes the
 ;                     frame and PUSHes the ACK status like 0x0001.
+;   0x0003 RX FRAME : blocking receive of one standard frame into the
+;                     DRAM mailbox (halfwords 16=ID, 17=raw DLC,
+;                     18+i=payload byte i); PUSH status (0=valid+ACK,
+;                     1=CRC error no ACK, 2=stuff/form/extended no
+;                     ACK), then for status 0/1 PUSH ID, raw DLC and
+;                     payload byte-words read back from the mailbox;
+;                     `evt 0`, loop. See do_rx header for full semantics.
 ;   0x00FF HALT     : HLT (host GO wakes).
 ;   other           : PUSH 0xFFFF (unknown), `evt 0`, loop.
 ;   DLC > 8         : arg words are consumed and discarded, PUSH 0xFFFF.
@@ -36,10 +43,13 @@
 ;   <=16-bit data stream had to survive SOF..DLC in a register while all
 ;   16 GPRs were allocated mid-frame.
 ;
-; RX BOUNDARY: this firmware is a transmitter. It samples the ACK slot
-;   and monitors arbitration, but it does not receive frames (no
-;   destuff/CRC-check/store path, no bit resynchronization). A CAN
-;   receiver is separate future work; nothing here pretends otherwise.
+; RX (0x0003, added 2026-12-23): combined TX+RX image, 479/512 words.
+;   The receiver de-stuffs SOF..CRC, checks CRC-15, ACKs valid frames,
+;   and stores ID/DLC/payload in the DRAM mailbox. Sampling free-runs
+;   from the SOF edge on a CYCLES_LO schedule (+50/raw bit, no drift);
+;   there is no bit resynchronization, so the peer must hold the
+;   nominal 50-cycle bit time. Standard frames only (IDE=1 rejected);
+;   RTR remote frames and DLC 9..15 (8 data bytes) are handled.
 ;
 ; FRAME (on wire): SOF(0) | ID 11b MSB-first | RTR=0 | IDE=0 | r0=0 |
 ;   DLC 4b MSB-first | data 8*DLC MSB-first | CRC-15 | CRC-delim(1) |
@@ -148,6 +158,10 @@ cmd_have:
         sub r2, r2, r15         ; r2 = 0xFF
         cmp r6, r2              ; 0x00FF = halt?
         jmp do_hlt, z
+        ldi r2, 0x0002
+        add r2, r2, r15         ; r2 = 3
+        cmp r6, r2              ; 0x0003 = receive?
+        jmp do_rx, z
         jmp push_ffff           ; unknown cmd
 do_hlt:
         hlt
@@ -466,6 +480,258 @@ abort:
         push r4                 ; 0xFFA0
         evt 0
         jmp cmd_loop
+
+
+; =============================================================================
+; 0x0003: RECEIVE one standard frame into the DRAM mailbox.
+;   Blocking: waits for bus idle, syncs on the SOF falling edge, samples
+;   each raw bit near mid-cell on a CYCLES_LO-scheduled target (+50 cycles
+;   per raw bit, so sampling cannot drift), de-stuffs SOF..CRC, checks
+;   CRC-15, drives the ACK slot dominant iff the frame is valid, and
+;   stores the frame in the DRAM mailbox (halfword addresses):
+;     16 = ID (11-bit), 17 = raw DLC nibble, 18+i = payload byte i
+;   (byte-per-halfword, low 8 bits; i < effective payload bytes).
+;   Effective payload = min(DLC,8) per ISO 11898-1 (DLC 9..15 carry 8
+;   bytes); a remote frame (RTR=1) has no data field. Extended frames
+;   (IDE=1) are rejected as form errors. No bit resynchronization: the
+;   sample schedule free-runs from SOF, so the peer must hold the
+;   nominal 50-cycle bit time (same assumption as the TX peer model).
+;   Responses via TX FIFO:
+;     status 0 = valid frame, ACK driven; then ID, raw DLC, payload
+;                byte-words read back from the mailbox.
+;     status 1 = CRC error, ACK withheld; then ID, raw DLC, payload
+;                readback (mailbox holds the received bytes).
+;     status 2 = stuff/form error or extended frame, ACK withheld,
+;                status word only (mailbox partial). Firmware waits for
+;                sustained bus idle before reporting, so back-to-back
+;                frames are received by queueing 0x0003 commands.
+;   RX register use: r1=field/byte shifter, r2=scratch, r3=sampled bit,
+;   r4=scratch, r5=crc_en, r6=sample target (CYCLES_LO), r7=counter,
+;   r8=computed CRC (left-aligned), r9=raw run, r10=last raw bit,
+;   r11=raw DLC, r13=status. Sregs: VALUE=RTR flag, EDGE_CFG1=payload
+;   byte count, WMARK=bytes remaining, MASK=stuff-check stash.
+; =============================================================================
+do_rx:
+        pset 0x01               ; TXD recessive
+        xor r8, r8, r8          ; CRC = 0
+        xor r9, r9, r9          ; run = 0
+        mov r10, r15            ; last = recessive (bus idle)
+        xor r13, r13, r13       ; status = 0
+        mov r5, r15             ; crc_en = 1 (SOF..data)
+        xor r1, r1, r1          ; ID accumulator
+        xor r11, r11, r11       ; DLC accumulator
+        msr r0, VALUE           ; RTR flag = 0
+        msr r0, EDGE_CFG1       ; payload bytes = 0
+        msr r15, DRAM_CTL       ; AUTO_INC = 1
+        ldi r2, 0x0010
+        msr r2, DRAM_ADDR       ; mailbox halfword 16
+rx_idle:                        ; wait for bus idle (recessive)
+        pget r3
+        shr r3, r3, r15
+        and r3, r3, r15
+        jmp rx_sof_wait, nz
+        jmp rx_idle
+rx_sof_wait:                    ; wait for SOF falling edge
+        pget r3
+        shr r3, r3, r15
+        and r3, r3, r15
+        jmp rx_sof_wait, nz
+        mrs r6, CYCLES_LO       ; edge seen (2-FF sync + poll latency)
+        ldi r2, 0x0012          ; 18
+        add r6, r6, r2          ; first sample ~mid-SOF cell
+        call recv_bit           ; SOF (CRC includes it)
+        cmp r3, r0
+        jmp rx_form, nz         ; SOF must be dominant
+        ldi r7, 0x000A
+        add r7, r7, r15         ; 11 ID bits
+rx_id_loop:
+        call recv_bit
+        shl r1, r1, r15
+        or r1, r1, r3
+        djnz r7, rx_id_loop
+        cmp r13, r0
+        jmp rx_abort, nz        ; stuff error in ID field
+        msr r1, DRAM_DATA       ; mailbox[16] = ID (addr -> 17)
+        call recv_bit           ; RTR
+        msr r3, VALUE           ; save RTR flag
+        call recv_bit           ; IDE
+        cmp r3, r0
+        jmp rx_form, nz         ; extended frame: unsupported
+        call recv_bit           ; r0 (value ignored)
+        cmp r13, r0
+        jmp rx_abort, nz
+        ldi r7, 0x0004
+rx_dlc_loop:
+        call recv_bit
+        shl r11, r11, r15
+        or r11, r11, r3
+        djnz r7, rx_dlc_loop
+        cmp r13, r0
+        jmp rx_abort, nz
+        msr r11, DRAM_DATA      ; mailbox[17] = raw DLC (addr -> 18)
+        ldi r4, 0x0008          ; effective bytes = min(DLC,8)
+        sub r2, r11, r4         ; C=1 iff DLC >= 8
+        jmp rx_clamp, c
+        mov r2, r11
+        jmp rx_eff
+rx_clamp:
+        ldi r2, 0x0008
+rx_eff:
+        mrs r4, VALUE
+        cmp r4, r0
+        jmp rx_eff_done, z
+        xor r2, r2, r2          ; remote frame: no data field
+rx_eff_done:
+        msr r2, EDGE_CFG1       ; payload byte count (for readback)
+        msr r2, WMARK           ; bytes remaining
+        cmp r2, r0
+        jmp rx_crc_entry, z
+rx_byte_loop:
+        xor r1, r1, r1          ; byte shifter
+        ldi r7, 0x0008
+rx_bit_loop:
+        call recv_bit
+        shl r1, r1, r15
+        or r1, r1, r3
+        djnz r7, rx_bit_loop
+        msr r1, DRAM_DATA       ; mailbox[18+i] = payload byte i
+        mrs r2, WMARK
+        sub r2, r2, r15
+        msr r2, WMARK
+        cmp r2, r0
+        jmp rx_byte_loop, nz
+        cmp r13, r0
+        jmp rx_abort, nz        ; stuff error in data field
+rx_crc_entry:
+        xor r5, r5, r5          ; crc_en = 0 for CRC field
+        xor r1, r1, r1          ; received CRC accumulator
+        ldi r7, 0x000E
+        add r7, r7, r15         ; 15 CRC bits
+rx_crc_loop:
+        call recv_bit
+        shl r1, r1, r15
+        or r1, r1, r3
+        djnz r7, rx_crc_loop
+        cmp r13, r0
+        jmp rx_abort, nz        ; stuff error in CRC field
+        shl r1, r1, r15         ; align received CRC like computed
+        cmp r1, r8
+        jmp rx_crc_ok, z
+        mov r13, r15            ; status = 1 (CRC error, no ACK)
+rx_crc_ok:
+        cmp r9, r14             ; CRC ended in run of 5 -> trailing stuff
+        jmp rx_delim, nz
+        msr r10, MASK           ; stash last bit
+        call recv_raw           ; trailing stuff bit
+        mrs r4, MASK
+        cmp r3, r4
+        jmp rx_delim, nz        ; complement: good
+        jmp rx_form             ; stuff error
+rx_delim:
+        call recv_raw           ; CRC delimiter
+        cmp r3, r0
+        jmp rx_ack_decide, nz   ; recessive: good
+        jmp rx_form             ; dominant delimiter: form error
+rx_ack_decide:
+        cmp r13, r0
+        jmp rx_finish, nz       ; CRC error: withhold ACK
+        sleep 8
+        pset 0x00               ; ACK slot: drive dominant
+        sleep 50
+        pset 0x01               ; release before ACK delimiter sample
+rx_finish:
+        call rx_wait_idle
+        push r13                ; status
+        ldi r2, 0x0010
+        msr r2, DRAM_ADDR       ; rewind mailbox
+        sleep 1                 ; turnaround bubble
+        mrs r7, EDGE_CFG1       ; readback words = 2 + payload bytes
+        add r7, r7, r15
+        add r7, r7, r15
+rx_readback:
+        mrs r1, DRAM_DATA
+        push r1                 ; ID, raw DLC, payload bytes
+        djnz r7, rx_readback
+        evt 0
+        jmp cmd_loop
+rx_form:
+        add r13, r15, r15       ; status = 2 (stuff/form/extended)
+rx_abort:
+        pset 0x01               ; TXD recessive
+        call rx_wait_idle
+        push r13                ; status only (mailbox partial)
+        evt 0
+        jmp cmd_loop
+
+; rx_wait_idle: bus recessive sustained ~360 cycles (EOF+IFS elapsed /
+; frame over; mid-frame recessive runs are <= 6 cells = 300 cycles).
+rx_wait_idle:
+        ldi r7, 0x003C          ; 60 polls
+rx_idle_loop:
+        pget r3
+        shr r3, r3, r15
+        and r3, r3, r15
+        jmp rx_idle_rec, nz
+        ldi r7, 0x003C
+        jmp rx_idle_loop
+rx_idle_rec:
+        djnz r7, rx_idle_loop
+        ret
+
+; recv_bit: next DESTUFFED bit -> r3; CRC update if r5 != 0. A stuff
+; error sets r13 = 2; callers check at phase ends (sampling stays on
+; schedule meanwhile, ACK is never reached on that path).
+recv_bit:
+        cmp r9, r14             ; run == 5 -> next raw bit is stuff
+        jmp rb_main, nz
+        msr r10, MASK           ; stash last bit
+        call recv_raw           ; stuff bit
+        mrs r4, MASK
+        cmp r3, r4
+        jmp rb_main, nz         ; complement: discard, get real bit
+        add r13, r15, r15       ; stuff error
+        ret
+rb_main:
+        call recv_raw           ; r3 = destuffed bit
+        cmp r5, r0
+        jmp rb_done, z
+        mov r2, r8              ; CRC-15 update (as TX cell)
+        shl r2, r2, r15         ; C = aligned CRC MSB
+        jmp rb_fb1, c
+        mov r2, r3              ; fb = bit
+        jmp rb_fbd
+rb_fb1:
+        xor r2, r3, r15         ; fb = ~bit
+rb_fbd:
+        shl r8, r8, r15
+        sub r2, r0, r2          ; fb ? 0xFFFF : 0
+        and r2, r2, r12         ; & aligned poly 0x8B32
+        xor r8, r8, r2
+rb_done:
+        ret
+
+; recv_raw: sample next raw bit at scheduled target r6 -> r3, advance
+; target by 50, update run r9 / last r10. Clobbers r2, r4.
+recv_raw:
+rr_wait:
+        mrs r2, CYCLES_LO
+        sub r2, r2, r6          ; signed diff (frame << 65536 cycles)
+        ldi r4, 0x8000
+        and r2, r2, r4
+        jmp rr_wait, nz         ; target not reached yet
+        pget r3
+        shr r3, r3, r15
+        and r3, r3, r15         ; r3 = bus bit (pin1)
+        ldi r2, 0x0032          ; 50
+        add r6, r6, r2          ; next sample target
+        cmp r3, r10
+        jmp rr_same, z
+        mov r9, r15             ; run = 1
+        mov r10, r3
+        ret
+rr_same:
+        add r9, r9, r15         ; run++
+        ret
 
 ; =============================================================================
 ; align8: r4 = (r4 & 0xFF) << 8, via 8 shl (high bits shift out). Clobbers r2.
