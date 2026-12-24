@@ -22,6 +22,15 @@
 //     a STATUS W1C write (bits [4:0] only), in both.
 //   * Trace SRAM: 204 entries, saturating pointer, never wraps; on full
 //     triggers are ignored and TRACE_FULL sticky is set.
+//   * Data RAM window (docs/isa_dram_addendum.md): 512x32 SRAM behind
+//     DRAM_ADDR 0x14 / DRAM_DATA 0x15 / DRAM_CTL 0x16 (AUTO_INC), 10-bit
+//     halfword addressing, registered-output presentation exactly as
+//     sim.py models it -- including the turnaround hazard: MRS DRAM_DATA
+//     immediately after an AUTO_INC MSR DRAM_DATA write returns the stale
+//     just-written word's half selected by the new address LSB (one
+//     bubble or d>=1 on the write avoids it). Contents are zero-init in
+//     this port (hardware power-on contents are undefined) and preserved
+//     across reset() within a Sim instance; window regs reset.
 //   * HLT: the HLT base cycle performs no tick (golden model + RTL
 //     comment: clocks gated). Step Cycle on HLT therefore advances the
 //     cycle counter by 0 and reports halted.
@@ -47,11 +56,12 @@
   var SREG = { STATUS: 0, CYCLES_LO: 1, CYCLES_HI: 2, CTS_HI: 3, CTS_PINS: 4,
     OBS_PTR: 5, PMASKR: 6, PDIRR: 7, PMODER: 8, TRIG_MODE: 9, PIN_SEL: 10,
     MASK: 11, VALUE: 12, EDGE_MASK: 13, EDGE_CFG0: 14, EDGE_CFG1: 15,
-    WMARK: 16, PRESCALER: 17, OBS_CTL: 18, EVTFLAG: 19 };
+    WMARK: 16, PRESCALER: 17, OBS_CTL: 18, EVTFLAG: 19,
+    DRAM_ADDR: 20, DRAM_DATA: 21, DRAM_CTL: 22 };
   var SREG_NAMES = ["STATUS", "CYCLES_LO", "CYCLES_HI", "CTS_HI", "CTS_PINS",
     "OBS_PTR", "PMASKR", "PDIRR", "PMODER", "TRIG_MODE", "PIN_SEL", "MASK",
     "VALUE", "EDGE_MASK", "EDGE_CFG0", "EDGE_CFG1", "WMARK", "PRESCALER",
-    "OBS_CTL", "EVTFLAG"];
+    "OBS_CTL", "EVTFLAG", "DRAM_ADDR", "DRAM_DATA", "DRAM_CTL"];
   var COND_NAMES = ["al", "z", "nz", "c", "nc", "tmo", "rxne", "txnf"];
   var WAIT_MODE_NAMES = ["level", "rising", "falling", "either"];
   var OP_NAMES = ["PSET", "PSETR", "PGET", "PMASK", "PDIR", "PMODE", "SLEEP",
@@ -118,6 +128,7 @@
     if (imemWords) for (var i = 0; i < imemWords.length && i < 512; i++) this.imem[i] = imemWords[i] >>> 0;
     this.peer = null;      // function(sim) called at the start of each tick
     this.peerDrv = {};     // pin -> 0 | 1 | null (Hi-Z); persists between ticks
+    this.dramMem = new Array(512).fill(0); // 512x32; preserved across reset()
     this.reset();
   }
 
@@ -135,6 +146,8 @@
     this.prescaler = 0; this.obsEn = false; this.obsArm = false;
     this.trace = []; this.prevSync = 0x00; this.waitPrev = 0x00;
     this.ctsHi = 0; this.ctsPins = 0;
+    this.dramAddr = 0; this.dramAutoInc = 0;
+    this.dramDout = this.dramMem[0]; this.dramPending = null;
     this.history = []; this.capEvents = [];
     this.inProgress = null; this.curWord = 0; this.curText = "";
     this.peerDrv = {};
@@ -162,7 +175,29 @@
     this.pinsPhys = phys;
   };
 
+  // Data-RAM macro edge (addendum): apply the base-cycle presentation on
+  // the first tick of an instruction; refresh mem[dramAddr] on every
+  // other tick (delay/WAIT/SLEEP cycles present the current window addr).
+  Sim.prototype.dramTick = function () {
+    if (this.dramPending) {
+      var pend = this.dramPending; this.dramPending = null;
+      if (pend.write) {
+        var waddr = pend.write[0], wval = pend.write[1];
+        var word = this.dramMem[waddr >> 1];
+        word = (waddr & 1) ? ((word & 0x0000FFFF) | (wval << 16)) >>> 0
+                           : ((word & 0xFFFF0000) | wval) >>> 0;
+        this.dramMem[waddr >> 1] = word;
+        this.dramDout = word; // write-through
+      } else {
+        this.dramDout = this.dramMem[pend.present >> 1];
+      }
+    } else {
+      this.dramDout = this.dramMem[this.dramAddr >> 1];
+    }
+  };
+
   Sim.prototype.doTick = function () {
+    this.dramTick();
     if (this.peer) this.peer(this);
     this.resolvePins();
     this.sync0 = this.pinsPhys;
@@ -243,6 +278,10 @@
       case 17: return this.prescaler;
       case 18: return (this.obsEn ? 1 : 0) | (this.obsArm ? 2 : 0);
       case 19: return this.evtflag;
+      case 20: return this.dramAddr;
+      case 21: return (this.dramAddr & 1) ? ((this.dramDout >>> 16) & 0xFFFF)
+                                           : (this.dramDout & 0xFFFF);
+      case 22: return this.dramAutoInc;
       default: return 0; // unallocated: read-as-zero, no CONFIG_ERR (RTL/T5)
     }
   };
@@ -265,6 +304,12 @@
       if (val & 2) this.obsArm = true;
       return;
     }
+    if (addr === 20) { this.dramAddr = val & 0x3FF; return; }
+    if (addr === 21) { // DRAM_DATA write; mem merge in dramTick (pending)
+      if (this.dramAutoInc) this.dramAddr = (this.dramAddr + 1) & 0x3FF;
+      return;
+    }
+    if (addr === 22) { this.dramAutoInc = val & 1; return; }
     // RO / unallocated: writes ignored.
   };
 
@@ -297,6 +342,19 @@
     this.curWord = word; this.curText = disassemble(word);
     var R = this.regs, nextPc = (this.pc + 1) & 0x1FF;
     var remaining = 1 + d;
+    // DRAM base-cycle presentation (addendum), applied on first tick:
+    // MSR DRAM_ADDR presents the new address; MRS DRAM_DATA+AUTO_INC
+    // presents addr+1 (stream prefetch); MSR DRAM_DATA presents the write
+    // address (write-through); anything else refreshes the window address.
+    if (op === 14 && fld(word, 16, 11) === 20)
+      this.dramPending = { present: R[fld(word, 20, 17)] & 0x3FF, write: null };
+    else if (op === 14 && fld(word, 16, 11) === 21)
+      this.dramPending = { present: this.dramAddr,
+        write: [this.dramAddr, R[fld(word, 20, 17)] & 0xFFFF] };
+    else if (op === 13 && fld(word, 16, 11) === 21 && this.dramAutoInc)
+      this.dramPending = { present: (this.dramAddr + 1) & 0x3FF, write: null };
+    else
+      this.dramPending = { present: this.dramAddr, write: null };
     if (op >= 24) { // illegal: NOP + CONFIG_ERR
       this.sticky |= (1 << ST.CONFIG_ERR);
       this.pc = nextPc; this.inProgress = { kind: "normal", remaining: remaining };
@@ -336,7 +394,12 @@
         if (this.rxFifo.length) R[fld(word, 20, 17)] = this.rxFifo.shift();
         else { R[fld(word, 20, 17)] = 0; this.sticky |= (1 << ST.RX_UNDERRUN); }
         break;
-      case 13: R[fld(word, 20, 17)] = this.sregRead(fld(word, 16, 11)); break;
+      case 13: {
+        R[fld(word, 20, 17)] = this.sregRead(fld(word, 16, 11));
+        if (fld(word, 16, 11) === 21 && this.dramAutoInc)
+          this.dramAddr = (this.dramAddr + 1) & 0x3FF;
+        break;
+      }
       case 14: this.sregWrite(fld(word, 16, 11), R[fld(word, 20, 17)]); break;
       case 15: { // ADD/SUB
         var a = R[fld(word, 16, 13)], b = R[fld(word, 12, 9)], r, fn15 = fld(word, 8, 8);
@@ -478,6 +541,7 @@
       pmask: this.pmask, pmode: this.pmode, pinDrv: this.pinDrv,
       txFifo: this.txFifo.slice(), rxFifo: this.rxFifo.slice(),
       evtflag: this.evtflag, traceLen: this.trace.length,
+      dramAddr: this.dramAddr, dramAutoInc: this.dramAutoInc,
       traceState: this.traceState(), capEvents: this.capEvents.length,
       inFlight: this.inProgress ? this.curText : null,
       inFlightRemaining: this.inProgress ? (this.inProgress.remaining || null) : null,
