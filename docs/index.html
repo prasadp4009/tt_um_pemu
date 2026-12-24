@@ -27,6 +27,21 @@
 <nav id="site-nav"></nav>
 <main>
 
+<section class="card" id="datasheet">
+  <h2>Datasheet &amp; programming reference</h2>
+  <ul>
+    <li><a href="DATASHEET.md"><strong>Technical datasheet</strong></a> &mdash;
+    pinout, electrical/timing characteristics, architecture, host-port
+    protocol, special registers, limitations.</li>
+    <li><a href="PROGRAMMING.md"><strong>Programming reference</strong></a> &mdash;
+    byte-level host sequences (reset/load/verify/GO/stream/observe/reload),
+    assembler usage, firmware conventions, and per-protocol usage
+    (pin map, host words, example) for all 39 proven protocols.</li>
+    <li><a href="PROVEN_PROTOCOLS.md"><strong>Master proof index</strong></a> &mdash;
+    every proven protocol with firmware path, decoder, cycle counts, proof level.</li>
+  </ul>
+</section>
+
 <section class="card" id="simulator">
   <h2>Interactive simulator</h2>
   <p><a href="simulator.html"><strong>Run Tarang firmware in your browser</strong></a>:
@@ -45,7 +60,7 @@
     23 special registers, ALU + flags, CALL/RET stack, TX/RX FIFOs (16 &times; 16-bit each), 9-bit PC (v0.3).</li>
     <li><strong>Observer (<code>u_obs</code>)</strong> — EDGE / PATTERN / PULSE triggers,
     prescaler, watermark, 204-entry trace SRAM (<code>u_tmem</code>). Configured by firmware via MSR
-    or by the host via WR_CFG; read only by the host via RD_TRACE.</li>
+    by firmware via MSR (no host config command &mdash; WR_CFG/RD_CFG return NACK_ERR by design); read only by the host via RD_TRACE.</li>
     <li><strong>Host port (<code>u_host</code>)</strong> — 2-wire framed serial, autobaud, ACK/NACK,
     on <code>ui[0]</code> (HP_RX) / <code>uo[0]</code> (HP_TX).</li>
     <li><strong>Pin fabric (top level)</strong> — per-pin direction (<code>PDIR</code>), open-drain +
@@ -224,9 +239,10 @@ cmd_have:
     <code>LOAD_IMEM</code> writes {addr16, data…} frames (&le; 63 words/frame);
     <code>VERIFY_IMEM</code> reads the image back byte-identical. LOAD/VERIFY are rejected while
     the PE runs — halt first, or load before the first GO.</li>
-    <li><strong>Configure (optional).</strong> <code>WR_CFG</code> sets pin mux, Observer trigger
-    mode/masks, prescaler, watermark. Firmware can also configure the Observer via MSR; either way,
-    the PE never touches trace memory.</li>
+    <li><strong>Configure.</strong> Pin mux and Observer trigger
+    mode/masks, prescaler, and watermark are set by firmware via MSR
+    inside the image (no host config command; WR_CFG/RD_CFG return
+    NACK_ERR). Either way, the PE never touches trace memory.</li>
     <li><strong>Run.</strong> <code>GO</code> releases PE reset with PC &larr; 0. The host pushes
     command/data words (<code>WR_RXFIFO</code>) and pops responses/events (<code>RD_TXFIFO</code>).
     Firmware images are command-driven and signal completion with <code>evt 0</code>.</li>
@@ -268,7 +284,7 @@ cmd_have:
   </table>
   </div>
   <p>Overall verification depth (main, <code>v1.6-proven-complete</code>): bench 681/681,
-  formal 37/37, template test 1/1, co-sim 19/19 cycle-exact plus 25/25 expansion decoders/replays,
+  formal 37/37, template test 1/1, co-sim 21/21 cycle-exact (19/19 + CAN RX canrx/canrxbad) plus 25/25 expansion decoders/replays,
   USB enumeration + Observer capture on Zybo hardware.
   The 0xEE code is the vacuity guard working: an injected fault must produce a <em>failing</em> run,
   never a false pass.</p>

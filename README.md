@@ -55,6 +55,10 @@ low-speed — is firmware written against those two primitives plus
 cycle-counted `SLEEP` timing. The same die, reloaded with a different
 image, speaks a different protocol.
 
+**Datasheet:** [docs/DATASHEET.md](docs/DATASHEET.md) ·
+**Programming reference (host sequences + all 39 protocols):**
+[docs/PROGRAMMING.md](docs/PROGRAMMING.md)
+
 **Master list of everything proven, with code:**
 [`docs/PROVEN_PROTOCOLS.md`](docs/PROVEN_PROTOCOLS.md) — **39
 protocols on main**: 13 base protocols, the USB low-speed device
@@ -73,8 +77,9 @@ capture.
   (16 × 16-bit each), 9-bit PC under the v0.3 note.
 - **Observer (`u_obs`)** — independent trace engine: EDGE / PATTERN /
   PULSE trigger modes, prescaler, watermark, 204-entry trace SRAM
-  (`u_tmem`). Configured by firmware via MSR or by the host via WR_CFG;
-  read only by the host via RD_TRACE. The PE cannot read trace memory.
+  (`u_tmem`). Configured by firmware via MSR (there is no host config
+  command — WR_CFG/RD_CFG return NACK_ERR by design); read only by
+  the host via RD_TRACE. The PE cannot read trace memory.
 - **Host port (`u_host`)** — 2-wire framed serial slave (autobaud,
   ACK/NACK) on `ui[0]` (HP_RX) / `uo[0]` (HP_TX): program loading,
   verification, run control, FIFO transfer, status, and trace readout.
@@ -144,7 +149,7 @@ open-items audit: [docs/OPEN_ITEMS_AUDIT.md](docs/OPEN_ITEMS_AUDIT.md).
 | Trace memory | 1024 × 8-bit = 204 entries × {timestamp[31:0], pins[7:0]}; pointer saturates at 204, never wraps |
 | Registers | 16 × 16-bit GPRs; 23 allocated special registers (MRS/MSR, incl. DRAM window 0x14–0x16) |
 | FIFOs | TX and RX, 16 × 16-bit each, via PUSH/PULL |
-| Host port | 2-wire framed serial (autobaud, ACK/NACK); LOAD_IMEM / VERIFY_IMEM / WR_CFG / RD_CFG / WR_RXFIFO / RD_TXFIFO / RD_TRACE / RD_STATUS / GO / HALT_REQ |
+| Host port | 2-wire framed serial (autobaud, ACK/NACK); LOAD_IMEM / VERIFY_IMEM / WR_RXFIFO / RD_TXFIFO / RD_TRACE / RD_STATUS / GO / HALT_REQ (WR_CFG/RD_CFG unimplemented, NACK_ERR) — see [docs/DATASHEET.md](docs/DATASHEET.md) §7 |
 | Sign-off | GDS ✅ · precheck 9/9 ✅ · LVS "Circuits match uniquely" ✅ · KLayout DRC 0 errors ✅ · antenna 0 ✅ · worst IR drop 0.128 mV ✅ |
 | Licence | Apache-2.0 |
 
@@ -391,10 +396,11 @@ chip deviation (see Limitations and the audit).
    IMEM; `VERIFY_IMEM` reads the image back byte-identical. LOAD and
    VERIFY are rejected while the PE is running — halt first, or load
    before the first GO.
-3. **Configure (optional).** `WR_CFG` sets pin mux, Observer trigger
-   mode/masks, prescaler, and watermark. The Observer can also be
-   configured by firmware via MSR; either way, the PE never touches
-   trace memory.
+3. **Configure.** Pin mux and Observer trigger mode/masks/prescaler/
+   watermark are set by firmware via MSR inside the image (there is
+   no host config command; WR_CFG/RD_CFG return NACK_ERR). Either
+   way, the PE never touches trace memory. Recipes:
+   [docs/PROGRAMMING.md](docs/PROGRAMMING.md) §5.
 4. **Run.** `GO` releases PE reset with PC ← 0. The firmware runs its
    command loop: the host pushes command/data words with `WR_RXFIFO`
    and pops responses/events with `RD_TXFIFO`. Firmware images are
@@ -547,9 +553,12 @@ timing guidance above, the T17 decision item below, and these limits.
 
 ### What is still open (non-functional)
 
-- **Formal competition entry** — the Jane Street submission form is not
-  yet published; deadline 18 January 2027. The entry itself is the
-  submitter's step, and a perfect chip with no entry scores zero.
+- **Formal competition entry** — submissions opened 2026-12-24
+  (organizer email); deadline 18 January 2027, 23:59 AoE, and
+  resubmitting updates the entry (latest judged), so submit early
+  and refine. Form link and plan: [docs/SUBMISSION.md](docs/SUBMISSION.md).
+  The entry itself is the submitter's step, and a perfect chip with
+  no entry scores zero.
 - **Layout renders** — the labeled layout, GDS explorer, and 3D stack
   render the earlier 6×4 IMEM-512 hardening, not the current 8×4 +
   data-RAM layout. They are labelled historical wherever they appear;
@@ -590,9 +599,10 @@ timing guidance above, the T17 decision item below, and these limits.
   `v1.5-proven-39-protocols`, `v1.4-proven-observer`,
   `v1.3-proven-usb-stack`,
   `v1.2-proven-protocols`, `v1.1-proven-dram`, `v1.0-proven-8x4`.
-- **Submission:** formal entry form not yet published by Jane Street
-  as of 2026-12-23 (deadline 18 January 2027, 23:59 AoE); checklist
-  in [docs/SUBMISSION.md](docs/SUBMISSION.md). Repo is public and the
+- **Submission:** entry form open since 2026-12-24 (deadline
+  18 January 2027, 23:59 AoE; resubmission updates the entry, latest
+  judged — submit early); checklist and form link in
+  [docs/SUBMISSION.md](docs/SUBMISSION.md). Repo is public and the
   website is live.
 
 ## Reproduce the proofs
