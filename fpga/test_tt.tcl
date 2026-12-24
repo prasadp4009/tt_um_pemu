@@ -19,7 +19,7 @@ set fault [lindex $argv 1]
 set PROTO [expr {$argc >= 3 ? [lindex $argv 2] : "spi"}]
 # GENERIC_MODE builds only set the core milestones 0-9 (LOAD/VERIFY/GO/HALT);
 # the SPI pin/TXFIFO milestones 10-14 stay clear by design.
-set exp_ms [expr {($PROTO eq "spi" || $PROTO eq "usb_stack" || $PROTO eq "observer") ? 0x7FFF : 0x03FF}]
+set exp_ms [expr {($PROTO eq "spi" || $PROTO eq "usb_stack" || $PROTO eq "observer" || $PROTO eq "dht22" || $PROTO eq "quadrature") ? 0x7FFF : 0x03FF}]
 puts "=== TT TEST ${FREQ} MHz fault=$fault proto=$PROTO ==="
 
 open_hw_manager

@@ -22,7 +22,32 @@ module tb_emu_tt;
     reg rst_n = 0;
     wire hp_rx, hp_tx;
     wire [7:0] uio_out, uio_oe;
+`ifdef DHT22_PEER_MODE
+    wire peer_done_w, dht_drive_low_w;
+  `ifdef DHT22_BAD_CKSUM_PEER_ONLY
+    dht22_peer #(.BAD_CHECKSUM(1)) u_peer (
+  `else
+    dht22_peer u_peer (
+  `endif
+        .clk(clk), .rst_n(rst_n),
+        .dut_drive_low(uio_oe[0] && !uio_out[0]),
+        .drive_low(dht_drive_low_w), .done(peer_done_w));
+    wire [7:0] uio_in = {(uio_out[7:1] & uio_oe[7:1]),
+                         ~((uio_oe[0] && !uio_out[0]) ||
+                           dht_drive_low_w)};
+`elsif QUADRATURE_PEER_MODE
+    wire peer_done_w, enc_a_w, enc_b_w;
+    quadrature_peer u_peer (
+        .clk(clk), .rst_n(rst_n),
+        .dut_pin0_oe(uio_oe[0]), .dut_pin0_out(uio_out[0]),
+        .enc_a(enc_a_w), .enc_b(enc_b_w), .done(peer_done_w));
+    wire [7:0] uio_in = {(uio_out[7:3] & uio_oe[7:3]),
+                         enc_b_w, enc_a_w,
+                         (uio_out[0] & uio_oe[0])};
+`else
+    wire peer_done_w = 1'b0;
     wire [7:0] uio_in = uio_out & uio_oe;  // TT pad loopback
+`endif
     wire phase_reset;
     reg start_test = 0;
     reg inject_fault = 0;
@@ -42,6 +67,10 @@ module tb_emu_tt;
         .hp_rx(hp_rx), .hp_tx(hp_tx),
         .uio_out(uio_out), .uio_oe(uio_oe),
         .phase_reset(phase_reset),
+        .peer_start(), .peer_done(peer_done_w), .peer_pass(1'b0),
+        .peer_fail_code(8'd0), .peer_fail_reason(4'd0),
+        .peer_stage_mask(5'd0), .peer_tx_packets(8'd0),
+        .peer_rx_packets(8'd0), .peer_signature(32'd0),
         .start_test(start_test), .inject_fault(inject_fault),
         .milestones(milestones), .fail_code(fail_code),
         .tt_pass(tt_pass), .done(loader_done), .signature(signature),
@@ -84,7 +113,9 @@ module tb_emu_tt;
                  tt_pass, fail_code, milestones);
         $display("SIM RESULT: signature=0x%08x", signature);
         $display("SIM RESULT: dbg0=0x%08x dbg1=0x%08x dbg2=0x%08x", dbg0, dbg1, dbg2);
-        `ifdef GENERIC_MODE
+        `ifdef FABRIC_PEER_MODE
+        if (tt_pass && fail_code == 0 && milestones == 16'h7FFF)
+        `elsif GENERIC_MODE
         if (tt_pass && fail_code == 0 && milestones == 16'h03FF)
 `else
         if (tt_pass && fail_code == 0 && milestones == 16'h7FFF)

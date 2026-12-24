@@ -50,6 +50,15 @@
 // deltaA==deltaB (non-intrusion). Milestones 10-14 are these checks;
 // dbg1={ptr_final,sclk_rises,mosi}, dbg2={uart_edges,ptr_spi,last_ts_lo}.
 //
+// FABRIC_PEER_MODE (with GENERIC_MODE, PROTO=dht22|quadrature): a fabric
+// peer (fpga/fabric_peers.v) drives the input pins with spec timing --
+// DHT22 sensor frame on pin0, quadrature Gray sequence on pins1/2.
+// Result words are captured across the TX drains and checked exactly
+// in fabric; milestones 10-14 are the peer checks (see M_PEER_* below);
+// dbg1/dbg2 carry the first result words / word count. Pass requires
+// every check, not just HALTED. DHT22_BAD_CKSUM (sim negative only)
+// expects the peer's corrupted checksum to be reported as not-ok.
+//
 // USB_STACK_MODE (with GENERIC_MODE, PROTO=usb_stack): after GO/RUNNING,
 // preload the fixed 70-halfword descriptor image over WR_RXFIFO in
 // 16-word chunks, start fpga/usb_ls_host_peer.v (scripted low-speed host
@@ -376,7 +385,8 @@ module emu_tt_loader (
         T_USB_HLT_TX = 8'h3C, T_USB_HLT_AK = 8'h3D,
         T_OB_RT_TX = 8'h40, T_OB_RT_AK = 8'h41, T_OB_RT_CNT = 8'h42,
         T_OB_RT_RX = 8'h43, T_OB_RT_PTR = 8'h44, T_OB_SYNC = 8'h45,
-        T_OB_EVAL  = 8'h46;
+        T_OB_EVAL  = 8'h46,
+        T_PEER_EVAL = 8'h47;  // FABRIC_PEER_MODE result evaluation
 
     // milestones
     localparam M_TX_IDLE = 0,  // hp_tx idles high after reset
@@ -401,6 +411,60 @@ module emu_tt_loader (
     // OBSERVER_MODE aliases: bits 10-14 = trace checks (see header).
     localparam M_OB_PTR = 10, M_OB_MONO = 11, M_OB_SPI = 12,
                M_OB_UART = 13, M_OB_NOINTR = 14;
+    // FABRIC_PEER_MODE aliases: bits 10-14 = peer result checks.
+    // DHT22: 10 = humidity/temp bytes exact, 11 = checksum byte +
+    // ok flag, 12 = magic + final word, 13 = exact word count,
+    // 14 = peer frame complete. Quadrature: 10 = net +16,
+    // 11 = 48 transitions, 12 = magic, 13 = final + count, 14 = peer.
+    localparam M_PEER_A = 10, M_PEER_B = 11, M_PEER_C = 12,
+               M_PEER_D = 13, M_PEER_E = 14;
+    // Expected firmware result words in FABRIC_PEER_MODE.
+    function [15:0] peer_expected(input [3:0] idx);
+        begin
+`ifdef DHT22_PEER_MODE
+  `ifdef DHT22_BAD_CKSUM
+            case (idx)
+                4'd0: peer_expected = 16'h0001;
+                4'd1: peer_expected = 16'h00C4;
+                4'd2: peer_expected = 16'h0000;
+                4'd3: peer_expected = 16'h00EB;
+                4'd4: peer_expected = 16'h00B1;
+                4'd5: peer_expected = 16'h0000;  // checksum NOT ok
+                4'd6: peer_expected = 16'h4448;
+                4'd7: peer_expected = 16'h4449;
+                default: peer_expected = 16'hFFFF;
+            endcase
+  `else
+            case (idx)
+                4'd0: peer_expected = 16'h0001;
+                4'd1: peer_expected = 16'h00C4;
+                4'd2: peer_expected = 16'h0000;
+                4'd3: peer_expected = 16'h00EB;
+                4'd4: peer_expected = 16'h00B0;
+                4'd5: peer_expected = 16'h0001;  // checksum ok
+                4'd6: peer_expected = 16'h4448;
+                4'd7: peer_expected = 16'h4449;
+                default: peer_expected = 16'hFFFF;
+            endcase
+  `endif
+`elsif QUADRATURE_PEER_MODE
+            case (idx)
+                4'd0: peer_expected = 16'd16;    // net count
+                4'd1: peer_expected = 16'd48;    // transitions
+                4'd2: peer_expected = 16'h5144;
+                4'd3: peer_expected = 16'h5145;
+                default: peer_expected = 16'hFFFF;
+            endcase
+`else
+            peer_expected = 16'hFFFF;
+`endif
+        end
+    endfunction
+`ifdef DHT22_PEER_MODE
+    localparam [3:0] PEER_WORDS = 4'd8;
+`else
+    localparam [3:0] PEER_WORDS = 4'd4;
+`endif
 
     reg [7:0] st_r;
     assign st = st_r;
@@ -433,6 +497,11 @@ module emu_tt_loader (
     reg [7:0]  ob_prev_pins;
     reg [15:0] ob_mosi;
     reg        ob_mono_ok, ob_cs_fall, ob_spi_done, ob_spi_entries_ok;
+    // FABRIC_PEER_MODE result capture/check registers
+    reg [3:0]  peer_tx_cnt;
+    reg [5:0]  peer_word_ok;    // per-word exact-match flags (first 6)
+    reg        peer_magic_ok, peer_final_ok, peer_extra;
+    reg [15:0] peer_w0, peer_w1;
     reg [7:0] txf_n, rxc;      // TXFIFO count / received bytes
     reg [7:0] w_hi;            // TXFIFO word high byte
     reg       byte_odd;
@@ -666,6 +735,9 @@ module emu_tt_loader (
             ob_prev_pins <= 8'h21; ob_mosi <= 16'd0;
             ob_mono_ok <= 1'b1; ob_cs_fall <= 1'b0; ob_spi_done <= 1'b0;
             ob_spi_entries_ok <= 1'b0;
+            peer_tx_cnt <= 4'd0; peer_word_ok <= 6'd0;
+            peer_magic_ok <= 1'b0; peer_final_ok <= 1'b0;
+            peer_extra <= 1'b0; peer_w0 <= 16'd0; peer_w1 <= 16'd0;
             start_d <= 1'b0;
             ld_base <= 9'd0; ld_n <= 9'd0; vf_base <= 9'd0; vf_n <= 9'd0;
             dr_n <= 8'd0; txf_n <= 8'd0; rxc <= 8'd0; hlt_retry <= 12'd0;
@@ -730,6 +802,10 @@ module emu_tt_loader (
                         ob_prev_pins <= 8'h21; ob_mosi <= 16'd0;
                         ob_mono_ok <= 1'b1; ob_cs_fall <= 1'b0;
                         ob_spi_done <= 1'b0; ob_spi_entries_ok <= 1'b0;
+                        peer_tx_cnt <= 4'd0; peer_word_ok <= 6'd0;
+                        peer_magic_ok <= 1'b0; peer_final_ok <= 1'b0;
+                        peer_extra <= 1'b0;
+                        peer_w0 <= 16'd0; peer_w1 <= 16'd0;
                         rec_run <= 1'b0; rec_pulse_done <= 1'b0; rec_timeout <= 1'b0;
                         st_r <= T_RST;
                     end
@@ -943,6 +1019,40 @@ module emu_tt_loader (
                                 obs_tx_cnt <= obs_tx_cnt + 3'd1;
                         end
 `endif
+`ifdef FABRIC_PEER_MODE
+                        if (!byte_odd) begin
+                            w_hi <= rx_byte; byte_odd <= 1'b1;
+                        end else begin
+                            byte_odd <= 1'b0;
+                            if (peer_tx_cnt < 4'd6)
+                                peer_word_ok[peer_tx_cnt[2:0]] <=
+                                    (obs_tx_word ==
+                                     peer_expected(peer_tx_cnt));
+                            if (peer_tx_cnt == 4'd0)
+                                peer_w0 <= obs_tx_word;
+                            if (peer_tx_cnt == 4'd1)
+                                peer_w1 <= obs_tx_word;
+`ifdef DHT22_PEER_MODE
+                            if (peer_tx_cnt == 4'd6)
+                                peer_magic_ok <=
+                                    (obs_tx_word == 16'h4448);
+                            if (peer_tx_cnt == 4'd7)
+                                peer_final_ok <=
+                                    (obs_tx_word == 16'h4449);
+`else
+                            if (peer_tx_cnt == 4'd2)
+                                peer_magic_ok <=
+                                    (obs_tx_word == 16'h5144);
+                            if (peer_tx_cnt == 4'd3)
+                                peer_final_ok <=
+                                    (obs_tx_word == 16'h5145);
+`endif
+                            if (peer_tx_cnt >= PEER_WORDS)
+                                peer_extra <= 1'b1;
+                            if (peer_tx_cnt < 4'd15)
+                                peer_tx_cnt <= peer_tx_cnt + 4'd1;
+                        end
+`endif
                         rxc <= rxc + 8'd1;
                         if (rxc + 8'd1 == dr_n) begin
                             milestones[M_DRAIN1] <= 1'b1;
@@ -992,6 +1102,10 @@ module emu_tt_loader (
 `elsif OBSERVER_MODE
                             // Firmware halted: drain remaining result
                             // words, then dump + check trace SRAM.
+                            st_r <= T_DR2_TX;
+`elsif FABRIC_PEER_MODE
+                            // Firmware halted: drain remaining result
+                            // words, then evaluate peer checks.
                             st_r <= T_DR2_TX;
 `elsif GENERIC_MODE
                             // Generic protocol proof is complete here:
@@ -1099,6 +1213,8 @@ module emu_tt_loader (
                             milestones[M_DRAIN2] <= 1'b1;
 `ifdef OBSERVER_MODE
                             st_r <= T_OB_RT_TX;
+`elsif FABRIC_PEER_MODE
+                            st_r <= T_PEER_EVAL;
 `else
                             st_r <= T_XF_TX;
 `endif
@@ -1130,11 +1246,47 @@ module emu_tt_loader (
                                 obs_tx_cnt <= obs_tx_cnt + 3'd1;
                         end
 `endif
+`ifdef FABRIC_PEER_MODE
+                        if (!byte_odd) begin
+                            w_hi <= rx_byte; byte_odd <= 1'b1;
+                        end else begin
+                            byte_odd <= 1'b0;
+                            if (peer_tx_cnt < 4'd6)
+                                peer_word_ok[peer_tx_cnt[2:0]] <=
+                                    (obs_tx_word ==
+                                     peer_expected(peer_tx_cnt));
+                            if (peer_tx_cnt == 4'd0)
+                                peer_w0 <= obs_tx_word;
+                            if (peer_tx_cnt == 4'd1)
+                                peer_w1 <= obs_tx_word;
+`ifdef DHT22_PEER_MODE
+                            if (peer_tx_cnt == 4'd6)
+                                peer_magic_ok <=
+                                    (obs_tx_word == 16'h4448);
+                            if (peer_tx_cnt == 4'd7)
+                                peer_final_ok <=
+                                    (obs_tx_word == 16'h4449);
+`else
+                            if (peer_tx_cnt == 4'd2)
+                                peer_magic_ok <=
+                                    (obs_tx_word == 16'h5144);
+                            if (peer_tx_cnt == 4'd3)
+                                peer_final_ok <=
+                                    (obs_tx_word == 16'h5145);
+`endif
+                            if (peer_tx_cnt >= PEER_WORDS)
+                                peer_extra <= 1'b1;
+                            if (peer_tx_cnt < 4'd15)
+                                peer_tx_cnt <= peer_tx_cnt + 4'd1;
+                        end
+`endif
                         rxc <= rxc + 8'd1;
                         if (rxc + 8'd1 == dr_n) begin
                             milestones[M_DRAIN2] <= 1'b1;
 `ifdef OBSERVER_MODE
                             st_r <= T_OB_RT_TX;
+`elsif FABRIC_PEER_MODE
+                            st_r <= T_PEER_EVAL;
 `else
                             st_r <= T_XF_TX;
 `endif
@@ -1333,6 +1485,41 @@ module emu_tt_loader (
                         st_r <= T_OK;
                     end else begin
                         do_fail(8'h24);
+                    end
+                end
+                // ============ FABRIC_PEER_MODE evaluation ============
+                T_PEER_EVAL: begin
+`ifdef DHT22_PEER_MODE
+                    if (peer_word_ok[3:0] == 4'b1111)
+                        milestones[M_PEER_A] <= 1'b1;
+                    if (peer_word_ok[5:4] == 2'b11)
+                        milestones[M_PEER_B] <= 1'b1;
+                    if (peer_magic_ok && peer_final_ok)
+                        milestones[M_PEER_C] <= 1'b1;
+`else
+                    if (peer_word_ok[0]) milestones[M_PEER_A] <= 1'b1;
+                    if (peer_word_ok[1]) milestones[M_PEER_B] <= 1'b1;
+                    if (peer_magic_ok)   milestones[M_PEER_C] <= 1'b1;
+`endif
+                    if (peer_tx_cnt == PEER_WORDS && !peer_extra &&
+                        peer_final_ok)
+                        milestones[M_PEER_D] <= 1'b1;
+                    if (peer_done) milestones[M_PEER_E] <= 1'b1;
+                    dbg1 <= {peer_w0, peer_w1};
+                    dbg2 <= {peer_tx_cnt, peer_word_ok, peer_magic_ok,
+                             peer_final_ok, peer_extra, peer_done, 14'd0};
+                    if (peer_tx_cnt == PEER_WORDS && !peer_extra &&
+                        peer_magic_ok && peer_final_ok && peer_done &&
+`ifdef DHT22_PEER_MODE
+                        peer_word_ok == 6'b111111) begin
+`else
+                        peer_word_ok[1:0] == 2'b11) begin
+`endif
+                        tt_pass <= 1'b1;
+                        done <= 1'b1;
+                        st_r <= T_OK;
+                    end else begin
+                        do_fail(8'h25);
                     end
                 end
                 T_DG_TX: tx_step(T_DG_AK);

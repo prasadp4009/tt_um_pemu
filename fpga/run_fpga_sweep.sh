@@ -20,7 +20,10 @@ PROTOS="${*:-nec rc5 dshot sent dht22 servo stepper quadrature wiegand hx711 mod
 for p in $PROTOS; do
   echo "=== $p $(date +%H:%M:%S) ==="
   $PY fpga/gen_fw_rom.py "$p" > "fpga/logs/sweep_${p}_gen.log" 2>&1 || { echo "$p GEN FAIL"; echo "$p,GENFAIL,,,,,,,," >> "$CSV"; continue; }
-  iverilog -g2012 -DGENERIC_MODE -DNO_VCD -o /home/jarvis/tb_tt fpga/tb_emu_tt.v fpga/emu_tt_loader.v fpga/sram_emu.v src/tt_um_pemu.v src/tt_um_pemu_pe.v src/tt_um_pemu_host.v src/tt_um_pemu_observer.v 2> "fpga/logs/sweep_${p}_sim.log"
+  DEFS="-DGENERIC_MODE"
+  [ "$p" = "dht22" ] && DEFS="-DGENERIC_MODE -DFABRIC_PEER_MODE -DDHT22_PEER_MODE"
+  [ "$p" = "quadrature" ] && DEFS="-DGENERIC_MODE -DFABRIC_PEER_MODE -DQUADRATURE_PEER_MODE"
+  iverilog -g2012 $DEFS -DNO_VCD -o /home/jarvis/tb_tt fpga/tb_emu_tt.v fpga/emu_tt_loader.v fpga/fabric_peers.v fpga/sram_emu.v src/tt_um_pemu.v src/tt_um_pemu_pe.v src/tt_um_pemu_host.v src/tt_um_pemu_observer.v 2> "fpga/logs/sweep_${p}_sim.log"
   timeout 600 vvp /home/jarvis/tb_tt >> "fpga/logs/sweep_${p}_sim.log" 2>&1
   sim_pass=$(grep -o "tt_pass=[01]" "fpga/logs/sweep_${p}_sim.log" | head -1 | cut -d= -f2)
   sim_fail=$(grep -o "fail_code=0x[0-9a-f]*" "fpga/logs/sweep_${p}_sim.log" | head -1 | cut -d= -f2)
