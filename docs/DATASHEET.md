@@ -1,5 +1,7 @@
 # Tarang — Technical Datasheet
 
+**PDF version (Rev. 1.0, customer-ready): [Tarang_Datasheet.pdf](Tarang_Datasheet.pdf)** — regenerate with docs/datasheet/build_datasheet.py.
+
 **Tarang: Timing-Exact Programmable Protocol Emulator**
 Top module `tt_um_pemu` · Tiny Tapeout, IHP 130 nm SG13G2 (CMOS5L),
 8×4 tiles · Jane Street Protocol Emulator ASIC Competition entry

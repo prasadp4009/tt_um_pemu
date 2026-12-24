@@ -55,7 +55,7 @@ low-speed — is firmware written against those two primitives plus
 cycle-counted `SLEEP` timing. The same die, reloaded with a different
 image, speaks a different protocol.
 
-**Datasheet:** [docs/DATASHEET.md](docs/DATASHEET.md) ·
+**Datasheet (PDF, Rev. 1.0):** [docs/Tarang_Datasheet.pdf](docs/Tarang_Datasheet.pdf) · [Markdown](docs/DATASHEET.md) ·
 **Programming reference (host sequences + all 39 protocols):**
 [docs/PROGRAMMING.md](docs/PROGRAMMING.md)
 
