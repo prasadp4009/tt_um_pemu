@@ -94,7 +94,7 @@ story.append(table(["Item", "Detail"], [
     ["Design state", "<b>v1.6-proven-complete</b> (main @ 0595c8b, 24 December 2026)"],
     ["Entry", "Jane Street Protocol Emulator ASIC Competition — deadline 18 January 2027, 23:59 AoE"],
     ["Author / licence", "Prasad Pandit · Apache-2.0"],
-    ["Datasheet revision", "Rev. 1.0 — 24 December 2026 (competition submission)"],
+    ["Datasheet revision", "Rev. 1.1 — 24 December 2026 (competition submission)"],
     ["Repository / website", "github.com/prasadp4009/tt_um_pemu · prasadp4009.github.io/tt_um_pemu"],
 ], [42*mm, 128*mm]))
 story += note("<b>Status honesty.</b> The ASIC is not fabricated yet. Every functional claim in this datasheet is proven in "
@@ -111,7 +111,12 @@ toc = ["1 &nbsp; Features", "2 &nbsp; Applications", "3 &nbsp; Description", "4 
        "9 &nbsp; Host port protocol", "10 &nbsp; Programming — sequences, assembler, worked examples",
        "11 &nbsp; Proven protocol capability (39 protocols)", "12 &nbsp; Limitations (characterised, not hidden)",
        "13 &nbsp; Verification summary", "14 &nbsp; Ordering / submission information",
-       "15 &nbsp; Revision history and AI disclosure"]
+       "15 &nbsp; Revision history and AI disclosure",
+       "Appendix A &nbsp; Host-side example code",
+       "Appendix B &nbsp; Base protocol firmware listings (13)",
+       "Appendix C &nbsp; USB low-speed device-stack firmware",
+       "Appendix D &nbsp; Expansion protocol firmware listings (25)",
+       "Appendix E &nbsp; Observer and data-RAM firmware listings"]
 for t in toc: story.append(P(t, "body"))
 story.append(P("Companion documents in the repository: <b>docs/PROGRAMMING.md</b> (per-protocol usage for all 39 protocols), "
                "<b>docs/PROVEN_PROTOCOLS.md</b> (master proof index), <b>docs/ISA_v0.2.md</b> + v0.3 note + data-RAM addendum, "
@@ -233,7 +238,52 @@ story += fig("uart.png", "Figure 4b. UART 115200 8N1 waveform (measured bit cell
 story.append(H1("8 &nbsp; Functional description"))
 story += fig("block.png", "Figure 5. Functional block diagram. Note the missing arrow: the protocol engine has no data "
              "path to trace memory — readout is host-only.")
-story.append(H2("8.1 &nbsp; Architecture"))
+story.append(H2("8.1 &nbsp; Architecture and dataflow — the showcase"))
+story.append(P("Figure 6 is the whole chip on one page. Tarang is deliberately <b>not</b> a pipelined CPU with peripherals "
+ "bolted on: it is a timing machine. One single-cycle engine owns the pins, one independent Observer watches them, one "
+ "host port loads and streams, and three SRAMs hold program, payload and trace. There is no cache, no bus arbiter in the "
+ "execution path, and no stall source anywhere — which is why a firmware author can compute every pin edge to the cycle "
+ "before running it, and why the proofs in §13 can be cycle-exact rather than approximate."))
+story += fig("architecture.png", "Figure 6. Internal architecture and numbered dataflows (see Table 5a). "
+             "HP_RX = ui[0], HP_TX = uo[0]; PIN0–PIN7 = uio[0..7].", w=158*mm)
+story.append(table(["#", "Dataflow", "Mechanics"], [
+ ["1", "Instruction fetch", "PC (9-bit) addresses u_imem; the 32-bit word {opcode[31:26], delay[25:21], operands[20:0]} is decoded combinationally in the base cycle. No prefetch queue, no branch prediction — control flow is exactly as written."],
+ ["2", "Operand / execute", "GPR file (16×16-bit) feeds the ALU; flags Z/N/C update in the base cycle. The delay counter then holds the machine for d further cycles with all outputs stable — delay is architectural, not a NOP stream."],
+ ["3", "Data-RAM window", "MRS/MSR on DRAM_ADDR/DRAM_DATA/DRAM_CTL (0x14–0x16) access u_dram halfwords; AUTO_INC streams 1 halfword/cycle. Payloads, descriptors and CAN mailboxes live here, decoupled from the 512-word program budget."],
+ ["4", "Program load", "Host LOAD_IMEM writes u_imem in PROG mode (≤63 words/frame); VERIFY_IMEM reads it back byte-identical. The PE cannot run during load, so a running personality is never half-overwritten."],
+ ["5", "Host streaming", "WR_RXFIFO / RD_TXFIFO move 16-bit command/result words through 16-deep FIFOs. PUSH never stalls (drop + TX_OVERRUN); PULL on empty returns 0 + RX_UNDERRUN — firmware polls RXNE/TXNF conditions instead of blocking."],
+ ["6", "Pin commit / sample", "PSET/PSETR commit masked pin levels at the end of the base cycle; PGET/WAIT/CAP sample the 2-FF-synchronised pins (2-cycle architectural latency). PMASK selects which pins an operation may touch; PDIR/PMODE set direction and drive type per pin."],
+ ["7", "Observer watch", "The same synchronised pin vector feeds the Observer trigger engine every cycle — EDGE (per-pin rising/falling/either), PATTERN (mask/value) or PULSE (pin 0). This path is read-only and shares no resource with execution."],
+ ["8", "Trace write", "A qualified event commits {timestamp[31:0], pins[7:0]} as 5 bytes into u_tmem within ≤6 cycles; the pointer saturates at 204 entries and never wraps, so the beginning of a capture is never overwritten."],
+ ["9", "Trace readout", "RD_TRACE pages entries to the host only, count latched at decode so entries cannot tear; capture writes win the SRAM port during concurrent readout. The PE has no path to u_tmem at all."],
+ ["10", "Configuration", "Firmware configures Observer triggers, prescaler, watermark and pin modes via the sreg bus (MSR). Host WR_CFG is not implemented (NACK_ERR) — configuration is part of the program, hence reproducible with it."],
+], [10*mm, 38*mm, 122*mm]))
+story.append(P("Table 5a. Numbered dataflows of Figure 6.", "cap"))
+story += fig("execution.png", "Figure 7. Execution timing: pin effects commit at the end of the base cycle and hold through "
+             "the programmed delay; input sampling sees the pin through the 2-flop synchroniser.")
+story.append(P("<b>Cycle-by-cycle.</b> In the base cycle the instruction is fetched, decoded and executed; register writes, "
+ "flag updates, FIFO transfers, sreg accesses and pin commits all land on that cycle's closing edge. The delay field "
+ "then inserts exactly d idle cycles — outputs frozen, timestamp and Observer still running — before the next fetch. "
+ "SLEEP imm13 is the same mechanism with a 13-bit count (1+imm13 cycles total). There are no wait states to model: SRAM "
+ "access, ALU result and pin commit are all single-cycle by construction, which is precisely what makes a 50-cycle CAN "
+ "bit cell or a 434-cycle UART bit cell exact rather than nominal."))
+story.append(P("<b>WAIT and CAP — measurement as ISA.</b> WAIT polls the synchronised pins against a mask/value (or edge "
+ "condition) and writes the <i>elapsed</i> cycles to a register on exit; a condition true exactly at the timeout counts "
+ "as satisfied, with no TIMEOUT sticky. Firmware therefore measures peer timing (I²C clock stretch, DHT22 pulse widths, "
+ "CAN arbitration) in the same units it generates timing. CAP atomically snapshots {timestamp, pins} into CTS registers — "
+ "the timestamp and the pin vector are guaranteed to belong to the same cycle, so a captured edge can be placed on the "
+ "Observer's timeline without skew."))
+story.append(P("<b>Why Observer capture is free.</b> Non-intrusion is structural, not budgeted: the Observer taps the "
+ "synchronised pin vector (flow 7) and writes its own SRAM (flow 8); it never requests the PE, the pin fabric or u_imem. "
+ "The only shared resource is the u_tmem port during host readout, where capture writes win. Hence the FPGA result in "
+ "§8.6 — identical SPI cycle delta with the Observer armed and disarmed — is a property of the datapath, not a tuned "
+ "coincidence. The converse also holds by construction: firmware cannot read, forge or erase trace entries."))
+story.append(P("<b>Defined hazards.</b> Exactly one data hazard exists and it is documented, not hidden: MRS DRAM_DATA "
+ "immediately after an AUTO_INC MSR DRAM_DATA write returns stale data (registered SRAM output turnaround) — insert one "
+ "bubble or d≥1 on the write (§8.5). CALL on a full 4-deep stack drops the call and sets CONFIG_ERR; RET on an empty "
+ "stack is a NOP + CONFIG_ERR; illegal opcodes 24–63 are NOP + CONFIG_ERR. Every abnormal path is a defined, observable "
+ "state — there is no undefined behaviour for firmware to discover on silicon."))
+story.append(H2("8.2 &nbsp; Block functions"))
 story.append(bullets([
  "<b>PE core (u_pe)</b> — Tarang-32 engine: 16 × 16-bit GPRs, 23 allocated special registers, ALU + Z/N/C flags, CALL/RET stack (4 deep), TX/RX FIFOs (16 × 16-bit each), 9-bit PC (512 words). Fetches from u_imem; payload buffering in u_dram.",
  "<b>Observer (u_obs + u_tmem)</b> — independent trigger + capture: 2-flop pin synchroniser, EDGE/PATTERN/PULSE qualifiers, prescaler, watermark; writes 40-bit {timestamp[31:0], pins[7:0]} entries (5 bytes each) into trace SRAM, append-only, pointer saturates at 204 and never wraps.",
@@ -244,7 +294,7 @@ story.append(P("<b>Timing contract.</b> Every instruction executes in 1+d cycles
  "cycle and delay cycles run with pins stable. SLEEP imm13 is exactly 1+imm13 cycles. WAIT exits when its pin condition is "
  "met or the timeout expires, writing elapsed cycles to a register; a condition true exactly at the deadline counts as "
  "satisfied. HLT gates PE clocks while the Observer and timestamp counter keep running."))
-story.append(H2("8.2 &nbsp; Instruction set summary"))
+story.append(H2("8.3 &nbsp; Instruction set summary"))
 story.append(P("Instruction word: opcode [31:26], delay [25:21], operands [20:0]. 24 opcodes (0–23); illegal opcodes 24–63 "
  "execute as NOP and set CONFIG_ERR. LDI immediates are even-only (bit 0 reserved) — firmware materialises 1 at boot "
  "(the R_ONE idiom, §10). WAIT timeout presets: tsel 0 → 256 cycles, 1 → 4096 cycles; tsel 2/3 are not implemented "
@@ -259,7 +309,7 @@ story.append(table(["Group", "Instructions"], [
  ["Control", "JMP (al/z/nz/c/nc/tmo/rxne/txnf), DJNZ, CALL, RET, HLT, EVT"],
 ], [45*mm, 125*mm]))
 story.append(P("Table 4. Tarang-32 instruction groups. Encoding authority: docs/isa_v0.2.yaml.", "cap"))
-story.append(H2("8.3 &nbsp; Special registers (MRS/MSR, 6-bit address)"))
+story.append(H2("8.4 &nbsp; Special registers (MRS/MSR, 6-bit address)"))
 story.append(table(["Addr", "Name", "Access", "Function"], [
  ["0x00", "STATUS", "RO/W1C", "Sticky flags (TIMEOUT, TX_OVERRUN, RX_UNDERRUN, TRACE_FULL, CONFIG_ERR, TRACE_WM) + live bits"],
  ["0x01–0x02", "CYCLES_LO/HI", "RO", "32-bit free-running timestamp (prescaled)"],
@@ -281,14 +331,14 @@ story.append(table(["Addr", "Name", "Access", "Function"], [
  ["0x17–0x3F", "—", "—", "Unallocated: read as zero, writes ignored"],
 ], [24*mm, 42*mm, 20*mm, 84*mm]))
 story.append(P("Table 5. Special-register map.", "cap"))
-story.append(H2("8.4 &nbsp; Data RAM window"))
+story.append(H2("8.5 &nbsp; Data RAM window"))
 story.append(P("16-bit halfword window onto the 512×32 u_dram (even address = low half, odd = high half; the neighbour "
  "halfword is never disturbed). All accesses are ordinary 1+d-cycle instructions — no stalls, ever. With AUTO_INC, "
  "back-to-back MRS/MSR DRAM_DATA streams 1 halfword/cycle; the address wraps 0x3FF → 0x000. <b>Turnaround hazard (defined "
  "behaviour):</b> MRS DRAM_DATA immediately after an AUTO_INC MSR DRAM_DATA write returns stale data — insert one bubble "
  "instruction or a delay field d≥1 on the write. SRAM contents are not reset (undefined at power-on, preserved across HLT, "
  "GO and reprogramming); the window is PE-only — the host port cannot read or preload data RAM."))
-story.append(H2("8.5 &nbsp; Observer"))
+story.append(H2("8.6 &nbsp; Observer"))
 story.append(P("Trigger modes are evaluated per cycle on the synchronised pins. Configure-then-arm discipline: write "
  "TRIG_MODE and masks first (any TRIG_MODE write disarms), set OBS_EN last. Entries commit ≤ 6 cycles after the trigger; "
  "readout during capture is allowed (capture writes win the SRAM port; the entry count is latched at RD_TRACE decode so "
@@ -317,7 +367,7 @@ story.append(P("Table 6. Host-port commands. Power-on state is PROG mode; LOAD/V
                "commands are rejected in PROG.", "cap"))
 
 story.append(H1("10 &nbsp; Programming"))
-story += fig("flow.png", "Figure 6. Programming sequence. Halt + reload is a new protocol personality in milliseconds; "
+story += fig("flow.png", "Figure 8. Programming sequence. Halt + reload is a new protocol personality in milliseconds; "
              "data-RAM contents survive.")
 story.append(H2("10.1 &nbsp; Host sequences (byte level)"))
 story.append(P("Frames below are hex bytes; → is host→chip, ← is chip→host. Full sequences: docs/PROGRAMMING.md §2.", "small"))
@@ -397,7 +447,7 @@ story.append(table(["Expansion protocol", "W", "Proof", "Expansion protocol", "W
                    [52*mm, 12*mm, 21*mm, 52*mm, 12*mm, 21*mm]))
 story.append(P("Table 8. The 25 expansion protocols — 25/25 FPGA-passed (DHT22 + quadrature vs fabric peers; peer-value rows "
                "prove execution on hardware with values proven in co-sim). Radio rows drive the radio chip's registers; "
-               "no RF claim. Plus Observer hardware capture (89 words, FPGA-proven, §8.5).", "cap"))
+               "no RF claim. Plus Observer hardware capture (89 words, FPGA-proven, §8.6).", "cap"))
 
 story.append(H1("12 &nbsp; Limitations (characterised, not hidden)"))
 story.append(bullets([
@@ -431,17 +481,141 @@ story.append(P("Competition entry, not a commercial part. Public repository: <b>
  "in a full 8×4 slot. Licence: Apache-2.0."))
 story.append(H1("15 &nbsp; Revision history and AI disclosure"))
 story.append(table(["Revision", "Date", "Description"], [
+ ["1.1", "24 Dec 2026", "Redrawn §5/§8 diagrams (orthogonal wiring), architecture/dataflow showcase (§8.1, Figures 6–7), Appendices A–E with verbatim firmware listings for all 39 protocols + Observer/data-RAM."],
  ["1.0", "24 Dec 2026", "First PDF datasheet, design state v1.6-proven-complete (39 protocols, CAN TX+RX, USB enumeration, Observer capture, 25/25 expansion FPGA)."],
 ], [28*mm, 32*mm, 110*mm]))
 story.append(Spacer(1, 4))
 story.append(P("<b>AI disclosure.</b> This design and documentation were produced by Prasad Pandit with AI assistance "
  "(Jarvis/Muse and other AI tools); every claim is gated by the proofs in §13. See the repository README for the full disclosure."))
 
+
+# ---------- APPENDICES ----------
+from xml.sax.saxutils import escape as _esc
+from reportlab.platypus import XPreformatted as _Pre
+S["code"] = ParagraphStyle("code", fontName=FM, fontSize=6.3, leading=7.5, leftIndent=4, spaceAfter=8)
+REPO = os.path.join(HERE, "..", "..")
+def listing(name, path, words, proof):
+    full = os.path.join(REPO, path)
+    src = open(full).read().rstrip("\n")
+    lines = src.count("\n") + 1
+    out = [H2(f"{name}"), P(f"<b>File:</b> {path} · <b>{words} words</b> · {lines} source lines · <b>Proof:</b> {proof}. "
+           "Verbatim tested source; assemble with firmware/tools/asm.py.", "small")]
+    out.append(_Pre(_esc(src.expandtabs(4)), S["code"]))
+    return out
+
+story.append(PageBreak())
+story.append(H1("Appendix A &nbsp; Host-side example code"))
+story.append(P("Reference host driver sketch (Python-style pseudocode over any UART). Frame format §9; "
+               "ACK_OK = 0xA5, NACK_ERR = 0x5B. The same sequences are exercised by firmware/tests/ in the repository."))
+story.append(_Pre(_esc("""# --- Tarang host driver sketch -------------------------------------------
+ACK, NACK = 0xA5, 0x5B
+def frame(uart, cmd, payload=b""):
+    uart.write(bytes([cmd, len(payload)]) + payload)
+    r = uart.read(1)[0]
+    assert r == ACK, f"cmd {cmd:#04x} NACKed"
+    return r
+def autobaud(uart):            # first byte after reset / long idle
+    uart.write(b"\\x00")        # 9-bit-time low pulse; no reply
+def load_image(uart, words):   # words: list of 32-bit ints, <=512
+    for base in range(0, len(words), 63):
+        chunk = words[base:base+63]
+        payload = base.to_bytes(2, "big") + b"".join(
+            w.to_bytes(4, "big") for w in chunk)
+        frame(uart, 0x01, payload)          # LOAD_IMEM (PROG mode)
+def verify_image(uart, words):
+    for base in range(0, len(words), 63):
+        n = min(63, len(words) - base)
+        frame(uart, 0x02, base.to_bytes(2, "big") + bytes([n]))
+        got = uart.read(4 * n)              # VERIFY_IMEM readback
+        want = b"".join(w.to_bytes(4, "big") for w in words[base:base+n])
+        assert got == want
+def go(uart):        frame(uart, 0x09)      # GO: PC <- 0
+def halt(uart):      frame(uart, 0x0A)      # HALT_REQ
+def send_words(uart, ws):                   # WR_RXFIFO, 16-bit words
+    frame(uart, 0x05, b"".join(w.to_bytes(2, "big") for w in ws))
+def recv_words(uart, max_bytes=32):         # RD_TXFIFO
+    frame(uart, 0x06, bytes([max_bytes]))
+    ret = uart.read(1)[0]; data = uart.read(ret)
+    return [int.from_bytes(data[i:i+2], "big")
+            for i in range(0, ret - 1, 2)]
+def read_trace(uart):                       # RD_TRACE paging, 16/page
+    entries, start = [], 0
+    while True:
+        frame(uart, 0x07, bytes([start, 16]))
+        ret = uart.read(1)[0]; raw = uart.read(5 * ret)
+        ptr = uart.read(1)[0]
+        for i in range(ret):
+            e = raw[5*i:5*i+5]
+            entries.append((int.from_bytes(e[:4], "big"), e[4]))
+        start += ret
+        if start >= ptr or ret == 0: return entries
+# Example: SPI transfer of A5 3C, then dump Observer trace
+#   autobaud(u); load_image(u, spi_words); verify_image(u, spi_words)
+#   go(u); send_words(u, [0x0001, 2, 0x00A5, 0x003C])
+#   print(recv_words(u))        # [rx0, rx1, status]
+#   print(read_trace(u))        # [(timestamp, pins), ...]
+#   halt(u)                     # reload a new personality, no power cycle
+"""), S["code"]))
+
+BASE = [
+ ("B.1 UART 115200 8N1","firmware/uart/uart.asm",125,"FPGA + co-sim 8,747 cycles"),
+ ("B.2 SPI master 1 MHz mode 0","firmware/spi/spi.asm",71,"FPGA pin-level + co-sim 855 cycles"),
+ ("B.3 I2C master 100 kHz","firmware/i2c/i2c.asm",209,"FPGA + co-sim 4,929 cycles"),
+ ("B.4 1-Wire master","firmware/onewire/onewire.asm",132,"FPGA + co-sim 28,050 cycles"),
+ ("B.5 JTAG (IEEE 1149.1)","firmware/jtag/jtag.asm",169,"co-sim 3,013 cycles"),
+ ("B.6 SWD (ARM ADI)","firmware/swd/swd.asm",111,"co-sim 3,340 cycles"),
+ ("B.7 PS/2 host, both directions","firmware/ps2/ps2.asm",216,"co-sim 31,831 cycles"),
+ ("B.8 CAN 2.0A TX+RX DLC 0-8","firmware/can/can.asm",479,"co-sim can8 5,928 / canrx 8,458 cycles (no FPGA - no transceiver)"),
+ ("B.9 USB low-speed TX+RX merged","firmware/usb/usb_full.asm",299,"FPGA + co-sim 6,297 cycles"),
+ ("B.10 WS2812 / NeoPixel","firmware/ws2812/ws2812.asm",57,"FPGA + co-sim 18,156 cycles"),
+ ("B.11 DMX512","firmware/dmx/dmx.asm",61,"FPGA + co-sim 120,046 cycles"),
+ ("B.12 MIDI 1.0","firmware/midi/midi.asm",49,"FPGA + co-sim 96,036 cycles"),
+ ("B.13 LIN master","firmware/lin/lin.asm",74,"FPGA + co-sim 210,092 cycles"),
+]
+story.append(H1("Appendix B &nbsp; Base protocol firmware listings"))
+story.append(P("Command-driven images: loop on 16-bit host command words (contract in each file header) until halt "
+               "word 0x00FF. These are the exact tested sources."))
+for n,path,w,pr in BASE: story += listing(n,path,w,pr)
+
+story.append(H1("Appendix C &nbsp; USB low-speed device-stack firmware"))
+story.append(P("EP0 enumeration stack: GET_DESCRIPTOR (device/config/string from data RAM), SET_ADDRESS, "
+               "SET/GET_CONFIGURATION, GET_STATUS, STALL otherwise; bus-reset re-enumeration."))
+story += listing("C.1 USB LS device stack (enumeration)","firmware/usb/usb_stack.asm",506,
+                 "FPGA fabric host peer + co-sim 326,997 cycles, 128 packets, 0 decoder errors")
+
+EXP = [
+ ("D.1 NEC IR TX","firmware/nec/nec.asm",70),("D.2 RC-5 IR TX","firmware/rc5/rc5.asm",46),
+ ("D.3 DShot600","firmware/dshot/dshot.asm",72),("D.4 SENT TX","firmware/sent/sent.asm",88),
+ ("D.5 DHT22 host read","firmware/dht22/dht22.asm",76),("D.6 Servo PWM","firmware/servo/servo.asm",43),
+ ("D.7 Stepper step/dir","firmware/stepper/stepper.asm",41),("D.8 Quadrature decode","firmware/quadrature/quadrature.asm",50),
+ ("D.9 Wiegand 26-bit TX","firmware/wiegand/wiegand.asm",83),("D.10 HX711 read","firmware/hx711/hx711.asm",64),
+ ("D.11 Modbus RTU TX","firmware/modbus/modbus.asm",93),("D.12 DALI TX","firmware/dali/dali.asm",59),
+ ("D.13 QSPI quad read","firmware/qspi/qspi.asm",122),("D.14 I2S TX","firmware/i2s/i2s.asm",73),
+ ("D.15 SMBus + PEC","firmware/smbus/smbus.asm",198),("D.16 HD44780 4-bit LCD","firmware/hd44780/hd44780.asm",88),
+ ("D.17 APA102 LED","firmware/apa102/apa102.asm",103),("D.18 SD card SPI init","firmware/sdspi/sdspi.asm",167),
+ ("D.19 SPI flash","firmware/spiflash/spiflash.asm",101),("D.20 SBUS TX","firmware/sbus/sbus.asm",106),
+ ("D.21 CRSF TX","firmware/crsf/crsf.asm",135),("D.22 FrSky S.Port","firmware/sport/sport.asm",94),
+ ("D.23 LoRa SX127x control","firmware/lora/lora.asm",87),("D.24 nRF24L01 control","firmware/nrf24/nrf24.asm",77),
+ ("D.25 CC1101 control","firmware/cc1101/cc1101.asm",95),
+]
+story.append(H1("Appendix D &nbsp; Expansion protocol firmware listings"))
+story.append(P("Proof/demo images: one fixed spec-timed transaction, results PUSHed to the host, then halt. "
+               "All 25 FPGA-passed (DHT22/quadrature vs fabric peers; peer-value rows values proven in co-sim). "
+               "Edit immediates/framebuffer fill and reassemble to send your own payload."))
+for n,path,w in EXP: story += listing(n,path,w,"FPGA + co-sim (see Table 8)")
+
+story.append(H1("Appendix E &nbsp; Observer and data-RAM firmware listings"))
+story += listing("E.1 Observer capture demo","firmware/observer/observer.asm",89,
+                 "FPGA milestones 0x7fff, 54 entries, zero-cycle non-intrusion")
+story += listing("E.2 Data-RAM window exerciser","firmware/dram/dram.asm","-",
+                 "co-sim 3,169 cycles; JS simulator halt at 3,169 ticks")
+
+
 def footer(canvas, doc):
     canvas.saveState()
     if doc.page > 1:
         canvas.setFont(F, 7.5); canvas.setFillColor(GREY)
-        canvas.drawString(20*mm, 12*mm, "TARANG  ·  tt_um_pemu  ·  Datasheet Rev. 1.0 — 24 December 2026")
+        canvas.drawString(20*mm, 12*mm, "TARANG  ·  tt_um_pemu  ·  Datasheet Rev. 1.1 — 24 December 2026")
         canvas.drawRightString(190*mm, 12*mm, f"Page {doc.page}")
         canvas.setStrokeColor(colors.HexColor("#c7d6e2")); canvas.line(20*mm, 15*mm, 190*mm, 15*mm)
         canvas.setFont(FB, 8); canvas.setFillColor(NAVY)
@@ -452,7 +626,7 @@ def footer(canvas, doc):
 
 doc = BaseDocTemplate(OUT, pagesize=A4, leftMargin=20*mm, rightMargin=20*mm, topMargin=20*mm, bottomMargin=18*mm,
                       title="Tarang — Timing-Exact Programmable Protocol Emulator Datasheet",
-                      author="Prasad Pandit", subject="tt_um_pemu technical datasheet Rev 1.0")
+                      author="Prasad Pandit", subject="tt_um_pemu technical datasheet Rev 1.1")
 frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id="main")
 doc.addPageTemplates([PageTemplate(id="page", frames=[frame], onPage=footer)])
 doc.build(story)
