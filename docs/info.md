@@ -83,10 +83,12 @@ Simulation (no hardware needed):
 Hardware validation was done on a Digilent Zybo Z7-10 with the actual
 `tt_um_pemu` top wrapped for FPGA (`fpga/`) at 50 MHz: SPI, UART, I²C,
 1-Wire, USB device-stack enumeration (against a fabric host peer),
-Observer trace capture (54 entries, zero-cycle non-intrusion), and 23
-of 25 expansion protocols passed load/verify/run/signature checks
-(DHT22 and quadrature are loopback-incomplete — no peer drives their
-input pins). Fault injection produces a fail, never a false pass.
+Observer trace capture (54 entries, zero-cycle non-intrusion), and all
+25 expansion protocols passed load/verify/run/signature checks
+(DHT22 and quadrature against fabric peers in the harness — spec-timed
+peer, no physical sensor/encoder). CAN 2.0A TX+RX (479-word combined
+image, DLC 0–8, RX to data-RAM mailbox) is proven in sim + co-sim;
+it has not run on FPGA (no transceiver/peer in the harness). Fault injection produces a fail, never a false pass.
 **Known anomaly:** SPI at 125 MHz is observed, not guaranteed (an
 earlier baseline failed deterministically there; the current build
 passed twice with the identical signature; root cause unproven). The

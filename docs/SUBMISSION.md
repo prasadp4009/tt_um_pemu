@@ -37,29 +37,32 @@ is Prasad's step. Rows marked ☐ flip as parallel work merges.*
 
 ## Current proven state (main)
 
-- Main tagged `v1.5-proven-39-protocols`: 8×4 + data RAM, CAN DLC 0–8
-  TX, USB low-speed enumeration (FPGA, fabric host peer), Observer
-  capture (FPGA, zero-cycle non-intrusion), 39 protocols
-  (23/25 expansion FPGA-passed; DHT22 + quadrature loopback-incomplete).
+- Main tagged `v1.6-proven-complete`: 8×4 + data RAM, CAN DLC 0–8
+  TX+RX (479 w combined, sim/co-sim), USB low-speed enumeration
+  (FPGA, fabric host peer), Observer capture (FPGA, zero-cycle
+  non-intrusion), 39 protocols, 25/25 expansion FPGA-passed
+  (DHT22 + quadrature vs fabric peers).
 - Gate: bench 681/681, formal 37/37, template 1/1, co-sim 19/19 +
-  25/25 decoders/replays, CI docs/test/gds+precheck+gl_test/Pages green.
+  CAN RX (canrx/canrxbad) + 25/25 decoders/replays, CI
+  docs/test/gds+precheck+gl_test/Pages green.
 - RTL (`src/`) unchanged since the data-RAM hardening; every merge
   since has been firmware/docs/harness only.
 
-## In flight (flip rows at merge — do not claim early)
+## Landed 2026-12-23 (batch merge)
 
-- ☐ CAN RX receiver-to-DRAM (`dev/can-rx`) — until merged, CAN is
-  TX-only everywhere in the docs.
-- ☐ Fabric peers for DHT22 + quadrature (`dev/fabric-peers`) — until
-  merged, both stay "loopback-incomplete" in the index/README/site.
-- ☐ This submission-prep branch (`dev/submission-prep`) — README/site/
-  datasheet truth pass, JS DRAM model, this checklist.
+- ☑ CAN RX receiver-to-DRAM (`dev/can-rx`) — CAN TX+RX stated in
+  README/site/index.
+- ☑ Fabric peers for DHT22 + quadrature (`dev/fabric-peers`) — 25/25
+  FPGA stated in index/README/site.
+- ☑ Submission prep (`dev/submission-prep`) — README/site/datasheet
+  truth pass, JS DRAM model, this checklist.
 
 ## Final gate before submitting (on the exact submission commit)
 
 1. Merge all approved branches; no unmerged claim anywhere in docs.
 2. Full gate: bench 681/681, formal 37/37, template 1/1, co-sim
-   19/19 identical counts + 25/25, FPGA spot (SPI 0xa6b864d9,
+   19/19 identical counts + canrx/canrxbad + 25/25, FPGA spot
+   (SPI 0xa6b864d9, DHT22 0x11e258a4, quadrature 0x00bb79ff,
    Observer 0xf22e4fa3, USB enumeration 0xf84f507f).
 3. Push main; verify CI docs/test/gds+precheck+gl_test/Pages green
    on that commit (GDS ~2 h — start early, not deadline day).

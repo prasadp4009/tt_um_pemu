@@ -125,12 +125,12 @@
     <tr><td>JTAG</td><td>169 words; wire-walked TAP; IDCODE 0x1BA00477 decoded from the wire</td><td class="ok">Proven</td></tr>
     <tr><td>SWD</td><td>111 words; IDCODE 0x2BA01477, correct parity, zero contention</td><td class="ok">Proven</td></tr>
     <tr><td>PS/2</td><td>216 words; both directions; corrupted-parity frame correctly flagged</td><td class="ok">Proven</td></tr>
-    <tr><td>CAN 2.0A @ 1 Mb/s</td><td>294 words; TX DLC 0&ndash;8 streamed from data RAM + ACK + arbitration loss; wire CRCs recomputed (DLC2 0x33ea, DLC8 0x52f3)</td><td class="ok">Proven (sim + co-sim), TX-only</td></tr>
+    <tr><td>CAN 2.0A @ 1 Mb/s</td><td><strong>479 words combined TX+RX</strong>; TX DLC 0&ndash;8 streamed from data RAM + ACK + arbitration loss, wire CRCs recomputed (DLC2 0x33ea, DLC8 0x52f3); RX destuff/CRC-check/ACK + data-RAM mailbox, bad frames rejected (co-sim canrx 8,458)</td><td class="ok">Proven TX+RX (sim + co-sim; not FPGA &mdash; no transceiver/peer)</td></tr>
     <tr><td>USB low-speed TX</td><td>243 words; SETUP + DATA0; CRC5/CRC16 residues exact per an independent decoder</td><td class="ok">Proven</td></tr>
     <tr><td>USB low-speed RX</td><td>63-word standalone loop decodes 7/7 packet types (golden model only)</td><td>Partial — loop proven, not integrated</td></tr>
     <tr><td>USB merged TX+RX</td><td><strong>299-word</strong> single image on the 512 build; 301-word variant on Zybo</td><td class="ok">Proven (sim + co-sim + Zybo)</td></tr>
     <tr><td>USB low-speed <strong>device stack</strong></td><td><strong>506 words</strong>; EP0 enumeration (GET_DESCRIPTOR from data RAM, SET_ADDRESS, SET/GET_CONFIGURATION, GET_STATUS, STALL negatives), 128 packets, co-sim 326,997 cycles</td><td class="ok">Proven (sim + co-sim + FPGA enumeration vs fabric host peer; not PC enumeration)</td></tr>
-    <tr><td>25 expansion protocols</td><td>NEC/RC-5 IR, DShot, SENT, DHT22, servo, stepper, quadrature, Wiegand, HX711, Modbus, DALI, QSPI, I2S, SMBus+PEC, HD44780, APA102, SD-SPI, SPI flash, SBUS, CRSF, S.Port, LoRa/nRF24/CC1101 control</td><td class="ok">23/25 FPGA-passed; DHT22 + quadrature loopback-incomplete (co-sim vs peer) — see <a href="PROVEN_PROTOCOLS.md">master index</a></td></tr>
+    <tr><td>25 expansion protocols</td><td>NEC/RC-5 IR, DShot, SENT, DHT22, servo, stepper, quadrature, Wiegand, HX711, Modbus, DALI, QSPI, I2S, SMBus+PEC, HD44780, APA102, SD-SPI, SPI flash, SBUS, CRSF, S.Port, LoRa/nRF24/CC1101 control</td><td class="ok">25/25 FPGA-passed (DHT22 + quadrature vs fabric peers) — see <a href="PROVEN_PROTOCOLS.md">master index</a></td></tr>
     <tr><td>Observer hardware capture</td><td>54 trace entries (44 SPI + 10 UART), MOSI 0xA53C reconstructed from trace, SPI cycle delta identical Observer off vs on</td><td class="ok">Proven on FPGA (loopback harness, no external peer)</td></tr>
     <tr><td>10BASE-T Ethernet</td><td>Manchester half-bit 2.5 cycles on the 20 ns grid; needs a 100 MHz grid and an analog PHY</td><td class="bad">Not feasible on-chip — not claimed</td></tr>
   </table>
@@ -262,12 +262,12 @@ cmd_have:
     <tr><td>Ubproof @ 50 MHz</td><td>0x03ff</td><td>0x3896fcc5</td><td class="ok">PASS</td></tr>
     <tr><td>USB device-stack enumeration (506w, fabric host peer) @ 50 MHz</td><td>0x7fff (15/15)</td><td>0xf84f507f (peer 0xec050f79)</td><td class="ok">PASS</td></tr>
     <tr><td>Observer capture (SPI + UART, RD_TRACE dump) @ 50 MHz</td><td>0x7fff</td><td>0xf22e4fa3</td><td class="ok">PASS</td></tr>
-    <tr><td>25 expansion protocols, FPGA sweep @ 50 MHz</td><td>0x03ff &times;23</td><td>signatures bit-identical sim vs FPGA</td><td class="ok">23/25 PASS (DHT22, quadrature loopback-incomplete)</td></tr>
+    <tr><td>25 expansion protocols, FPGA sweep @ 50 MHz</td><td>0x03ff &times;23, 0x7fff &times;2 (fabric peers)</td><td>signatures bit-identical sim vs FPGA</td><td class="ok">25/25 PASS (DHT22 0x11e258a4, quadrature 0x00bb79ff vs fabric peers)</td></tr>
     <tr><td>SPI @ 125 MHz (&times;2 runs)</td><td>0x7fff</td><td>0xa6b864d9 (identical to 50 MHz)</td><td class="ok">PASS — but see the 125 MHz caveat</td></tr>
     <tr><td>SPI fault-injection (fault 1)</td><td>caught at post-HALT RD_STATUS, fail_code 0xEE</td><td>0xcb6b9ef1</td><td class="ok">VACUITY-OK (no false pass)</td></tr>
   </table>
   </div>
-  <p>Overall verification depth (main, <code>v1.5-proven-39-protocols</code>): bench 681/681,
+  <p>Overall verification depth (main, <code>v1.6-proven-complete</code>): bench 681/681,
   formal 37/37, template test 1/1, co-sim 19/19 cycle-exact plus 25/25 expansion decoders/replays,
   USB enumeration + Observer capture on Zybo hardware.
   The 0xEE code is the vacuity guard working: an injected fault must produce a <em>failing</em> run,
@@ -360,11 +360,12 @@ cmd_have:
   <strong>no unhandled chip-functionality bug remains</strong>; the functionality-affecting list is
   exactly: the slow-corner timing guidance, the T17 decision item, and the limits below.</p>
   <ul>
-    <li><strong>CAN is TX-only, no hardware peer yet.</strong> Full DLC 0&ndash;8 TX is proven
-    (payload streamed from data RAM; every cell exactly 50 cycles). No CAN receiver in the
-    shipped firmware, and CAN has not run on the Zybo (no transceiver/peer in the harness) &mdash;
-    evidence is golden-model + RTL co-sim with an independent wire decoder. DLC &gt; 8 arguments
-    are consumed/discarded, PUSH 0xFFFF.</li>
+    <li><strong>CAN TX+RX proven in sim/co-sim, no hardware peer yet.</strong> Combined
+    479-word image: TX DLC 0&ndash;8 (payload streamed from data RAM; every cell exactly
+    50 cycles) and RX (destuff, CRC-check, ACK only for valid frames, data-RAM mailbox;
+    bad-CRC/stuff-error/extended rejected). CAN has not run on the Zybo (no transceiver/peer
+    in the harness) &mdash; evidence is golden-model + RTL co-sim. RX samples on a fixed
+    50-cycle grid (no resync; peer must hold nominal bit timing).</li>
     <li><strong>UART TX host starvation blocks.</strong> No timeout, no 0xFFFD abort on this path
     (the abort is a safety net for pulls that bypass the RXNE wait, which normal operation never does).
     Recovery: supply the missing word, or host reset/reload. Firmware-demo limitation, not a PE bug.</li>
@@ -385,8 +386,9 @@ cmd_have:
     <li><strong>USB HID / 10BASE-T.</strong> Enumeration + EP0 control proven (fabric host peer, not
     PC enumeration); HID does not fit beside the stack (~596 words). 10BASE-T is not feasible
     on-chip and is not claimed.</li>
-    <li><strong>DHT22 / quadrature FPGA runs are loopback-incomplete</strong> (no peer drives their
-    input pins in the harness); protocol proof is co-sim against peer models.</li>
+    <li><strong>DHT22 / quadrature FPGA-proven vs fabric peers</strong> (2026-12-23):
+    spec-timed peer in the harness, exact decoded values checked in fabric; no physical
+    sensor/encoder.</li>
   </ul>
 </section>
 

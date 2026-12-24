@@ -219,7 +219,7 @@ on Zybo, VERIFY counts are SPI 71, UART 125, I²C 209, 1-Wire 132 words
 | JTAG | 169 words; wire-walked TAP, IDCODE **0x1BA00477** decoded from the wire, BYPASS 0xA5→0x4A | ✅ Proven |
 | SWD | 111 words; IDCODE **0x2BA01477**, correct parity, zero contention | ✅ Proven |
 | PS/2 | 216 words; both directions; corrupted-parity frame correctly flagged; open-drain invariant held | ✅ Proven |
-| CAN 2.0A @ 1 Mb/s | 294 words; TX **DLC 0–8** (payload streamed from data RAM) + ACK sampling + arbitration loss; wire CRCs recomputed from the wire (DLC2 0x33ea, DLC8 0x52f3, DLC8 all-zero 0x3c60) | ✅ Proven (sim + co-sim), TX-only (see Limitations) |
+| CAN 2.0A @ 1 Mb/s | **479 words combined TX+RX**; TX **DLC 0–8** (payload streamed from data RAM) + ACK sampling + arbitration loss, wire CRCs recomputed from the wire (DLC2 0x33ea, DLC8 0x52f3, DLC8 all-zero 0x3c60); RX destuffs, CRC-checks, ACKs valid frames and stores ID/DLC/payload to a data-RAM mailbox (bad-CRC/stuff-error/extended frames rejected, ACK withheld; co-sim canrx 8,458 / canrxbad 6,483) | ✅ Proven TX+RX (sim + co-sim; not FPGA — no transceiver/peer, see Limitations) |
 | USB low-speed TX | 243 words; SETUP + DATA0, CRC5/CRC16 residues exact per an independent decoder, EOP SE0 66 cycles | ✅ Proven |
 | USB low-speed RX | 63-word standalone loop decodes 7/7 packet types (golden model only) | ⚠️ Partial — loop proven, not integrated (see below) |
 | USB merged TX+RX | **299-word** single image on the 512 build; 301-word variant proves chunk-base load/verify on Zybo | ✅ Proven (sim + co-sim + Zybo) |
@@ -449,14 +449,14 @@ The 0xEE code deserves one sentence: an injected fault must produce a
 catches it via the diagnostic drain (T_DG) — that is the vacuity guard
 working, not a chip failure.
 
-Overall verification depth (all stages, main @ `v1.5-proven-39-protocols`):
+Overall verification depth (all stages, main @ `v1.6-proven-complete`):
 bench **681/681**, formal **37/37**, Tiny Tapeout template test 1/1,
-co-sim **19/19 cycle-exact** plus **25/25** expansion-protocol wire
-decoders and RTL replays, USB enumeration and Observer capture proven
-on Zybo hardware, and 23 of the 25 expansion protocols FPGA-passed
-(DHT22 and quadrature are loopback-incomplete — no peer drives their
-input pins in the harness; their protocol proof is co-sim against peer
-models). Full per-protocol evidence:
+co-sim **19/19 cycle-exact** plus CAN RX cases (canrx 8,458 /
+canrxbad 6,483) and **25/25** expansion-protocol wire decoders and
+RTL replays, USB enumeration and Observer capture proven on Zybo
+hardware, and **all 25 expansion protocols FPGA-passed** (DHT22 and
+quadrature closed 2026-12-23 against fabric peers in the harness —
+spec-timed peer, no physical sensor/encoder). Full per-protocol evidence:
 [docs/PROVEN_PROTOCOLS.md](docs/PROVEN_PROTOCOLS.md).
 
 ## Honest limitations — what this chip does not do
@@ -468,21 +468,20 @@ audit). After that audit, **no unhandled chip-functionality bug
 remains**; the functionality-affecting list is exactly: the slow-corner
 timing guidance above, the T17 decision item below, and these limits.
 
-- **CAN is TX-only, and not yet run against a hardware peer.** CAN 2.0A
-  TX at 1 Mb/s now covers the full DLC 0–8 range: the host streams the
-  payload through the RX FIFO, firmware packs it into data RAM before
-  SOF, and the data field refills its shifter from data RAM inside the
-  inter-bit gap (every bit cell stays exactly 50 cycles). ACK sampling
-  and arbitration loss are proven as before; a DLC > 8 request has its
-  argument words consumed and discarded and returns 0xFFFF. What is
-  **not** implemented: a CAN receiver (destuff / CRC-check / store /
-  resync into data RAM) — that is separate firmware work. And CAN has
-  never run on the Zybo: the board harness has no transceiver or peer
-  node and ties undriven pins to 0 (permanently dominant bus), so the
-  evidence is golden-model + RTL co-sim with an independent wire
-  decoder, not hardware. (The website simulator now models the
-  data-RAM window and its CAN example runs this same DLC 0–8
-  firmware.)
+- **CAN TX+RX is proven in sim/co-sim, not yet against a hardware
+  peer.** The combined 479-word image covers TX DLC 0–8 (payload
+  streamed from data RAM, every bit cell exactly 50 cycles, ACK
+  sampling, arbitration loss) and RX (destuffing, CRC-15 check, ACK
+  driven only for valid frames, ID/DLC/payload stored to a data-RAM
+  mailbox; bad-CRC, stuff-error and extended frames rejected with ACK
+  withheld; RTR and DLC 9–15 clamp handled). RX samples on a fixed
+  50-cycle bit grid with no resync, so the peer must hold nominal bit
+  timing. CAN has never run on the Zybo: the board harness has no
+  transceiver or peer node and ties undriven pins to 0 (permanently
+  dominant bus), so the evidence is golden-model + RTL co-sim with an
+  independent wire decoder / peer transmitter, not hardware. (The
+  website simulator models the data-RAM window and its CAN example
+  runs the DLC 0–8 TX firmware.)
 - **UART TX host starvation blocks.** If the host declares N data bytes
   but stops supplying them, the firmware waits in its receive-ready
   loop for the next word. It does not time out and does not push 0xFFFD
@@ -584,10 +583,12 @@ timing guidance above, the T17 decision item below, and these limits.
 ## Status
 
 - **Design:** 8×4 + data RAM, flow-complete and proven — main tagged
-  `v1.5-proven-39-protocols` (bench 681/681, formal 37/37, co-sim
-  19/19 + 25/25, GDS + precheck + gl_test + docs + test + Pages all
-  green; RTL unchanged since the data-RAM hardening). Earlier tags:
-  `v1.4-proven-observer`, `v1.3-proven-usb-stack`,
+  `v1.6-proven-complete` (bench 681/681, formal 37/37, co-sim
+  19/19 + CAN RX + 25/25, CAN TX+RX, 25/25 expansion FPGA, GDS +
+  precheck + gl_test + docs + test + Pages all green; RTL unchanged
+  since the data-RAM hardening). Earlier tags:
+  `v1.5-proven-39-protocols`, `v1.4-proven-observer`,
+  `v1.3-proven-usb-stack`,
   `v1.2-proven-protocols`, `v1.1-proven-dram`, `v1.0-proven-8x4`.
 - **Submission:** formal entry form not yet published by Jane Street
   as of 2026-12-23 (deadline 18 January 2027, 23:59 AoE); checklist

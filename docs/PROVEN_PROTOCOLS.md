@@ -135,7 +135,7 @@ model — "drives the radio chip", no RF claim.
 
 - UART-framing industrial variants: Profibus DP, IO-Link, HART,
   BACnet MS/TP (UART timing + framing/CRC; transceivers external).
-- CAN RX receiver-to-DRAM; USB HID (needs ~90-word density trim).
+- USB HID (needs ~90-word density trim beside the enumeration stack).
 - Ethernet via external PHY/MAC over SPI or MII — system demo,
   claim shape "drives a commercial PHY".
 
