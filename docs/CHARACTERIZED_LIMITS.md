@@ -1,18 +1,20 @@
-# tt_um_pemu — Characterized limits (2026-10-29)
+# tt_um_pemu — Characterized limits
 
-Plain-language bounds for the submitted IMEM-512 design (`main@abafd1c`,
-ISA v0.3 note). Each limit states exactly what the hardware/firmware does,
-so a user or judge is never surprised. Full evidence and decision items:
-`docs/OPEN_ITEMS_AUDIT.md`.
+Plain-language bounds for the submitted design (8×4 + data RAM,
+`v1.6-proven-complete`; originally written 2026-10-29 for the
+IMEM-512 design, refreshed 2026-12-24). Each limit states exactly
+what the hardware/firmware does, so a user or judge is never
+surprised. Full evidence and decision items: `docs/OPEN_ITEMS_AUDIT.md`.
+Summary form: `docs/DATASHEET.md` §11.
 
-## Clock: 50 MHz nominal, ≤ 43.8 MHz guaranteed across all corners
+## Clock: 50 MHz nominal, ≤ 43.6 MHz guaranteed across all corners
 
 - Typical corner: setup slack +5.713 ns. Fast corner: +8.578 ns. Hold is
   clean at all corners.
-- Slow corner (1.08 V, 125 °C): setup WNS −2.824 ns, 112 violators, all on
-  the IMEM fetch path (`u_imem/A_DOUT[17]`, plus 2 reg-out from A_DOUT[18]).
-  Implied slow-corner fmax ≈ 43.8 MHz.
-- **Guidance: run at ≤ 43.8 MHz if setup must be guaranteed at the slow
+- Slow corner (1.08 V, 125 °C): setup WNS −2.932 ns on the current
+  8×4 + data-RAM hardening, all violators on the IMEM fetch path,
+  none from `u_dram`. Implied slow-corner fmax ≈ 43.6 MHz.
+- **Guidance: run at ≤ 43.6 MHz if setup must be guaranteed at the slow
   corner; 50 MHz is met with margin at typical and fast corners only.**
   The competition sets no clock target, so this is a characterized
   operating condition, not a flow failure (GDS, LVS, DRC, antenna, and
@@ -31,21 +33,24 @@ so a user or judge is never surprised. Full evidence and decision items:
   is a pending ISA-lead decision, not shipped behavior; chaining 4096-cycle
   waits (as the UART break rule does) is the supported way to wait longer.
 
-## CAN: full DLC 0–8 TX; receiver not implemented; no hardware peer yet
+## CAN: full DLC 0–8 TX+RX; no FPGA hardware peer yet
 
-- CAN 2.0A at 1 Mb/s (TX, ACK sampling, arbitration loss) is proven over
-  the full DLC 0–8 range. The old DLC ≤ 2 cap (no data RAM; all 16 GPRs
-  allocated mid-frame) was lifted by the data-RAM addendum
-  (`docs/isa_dram_addendum.md`): payload bytes arrive via the host RX
-  FIFO, firmware packs them into data-RAM halfwords before SOF, and the
-  data field streams them back one halfword at a time inside the
-  inter-bit gap, so every bit cell stays exactly 50 cycles. A DLC > 8
-  request has its argument words consumed and discarded and returns
-  0xFFFF. Bounds that remain: **TX only** — there is no CAN receiver
-  (destuff / CRC-check / store / resync) in the shipped firmware; and
-  CAN has **not run on the Zybo** (no transceiver/peer in the harness;
-  undriven pins read 0 = permanently dominant bus), so evidence is
-  golden-model + RTL co-sim with an independent wire decoder.
+- CAN 2.0A at 1 Mb/s, combined TX+RX image (479/512 words): TX with
+  ACK sampling and arbitration loss, RX with destuffing, CRC-15
+  check, ACK drive, and data-RAM mailbox store (host cmd 0x0003) —
+  proven over the full DLC 0–8 range in golden model + RTL co-sim
+  with independent wire decoders (can8 5,928 / canrx 8,458 /
+  canrxbad 6,483 cycles). Payload bytes arrive via the host RX FIFO
+  and are packed into data RAM before SOF, so every bit cell stays
+  exactly 50 cycles. A DLC > 8 TX request has its argument words
+  consumed and discarded and returns 0xFFFF.
+- Bounds that remain: the receiver samples free-running from the SOF
+  edge with **no bit resynchronisation** (peer must hold the nominal
+  50-cycle bit time); standard frames only (extended IDE=1 rejected
+  with status 2, no ACK); RTR remote frames and DLC 9–15 (clamped to
+  8 data bytes, raw DLC preserved) are handled. CAN has **not run on
+  the Zybo** (no transceiver/peer in the harness), so evidence is
+  sim + co-sim, stated wherever CAN is claimed.
 
 ## UART TX: a starved host blocks; it does not abort with 0xFFFD
 
@@ -77,11 +82,13 @@ so a user or judge is never surprised. Full evidence and decision items:
 
 ## Protocol scope bounds
 
-- USB: merged TX+RX in a single 299-word image is proven. A complete USB
-  device stack (enumeration and beyond) is firmware work beyond the
-  shipped image, not a chip limitation.
+- USB: merged TX+RX (299 words) and a low-speed device stack
+  (506 words, enumeration + EP0 control, descriptors in data RAM) are
+  proven; the stack is FPGA-proven against a fabric host peer, not PC
+  enumeration (no analog transceiver/cable). HID does not fit beside
+  the stack in 512 words (~596 measured) and is not claimed.
 - 10BASE-T Ethernet is not feasible on this chip (Manchester timing on
-  the 20 ns grid, the ~43.8 MHz slow-corner ceiling, and the need for an
+  the 20 ns grid, the ~43.6 MHz slow-corner ceiling, and the need for an
   analog PHY). It is not claimed.
 - Illegal opcodes (24–63) execute as NOP and set CONFIG_ERR. CALL on a
   full return stack drops the call and sets CONFIG_ERR; RET on an empty

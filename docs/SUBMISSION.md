@@ -1,21 +1,26 @@
 # Tarang — Submission Checklist (Jane Street Protocol Emulator ASIC Competition)
 
-*Prepared 2026-12-23. Nothing here submits anything; the entry itself
-is Prasad's step. Rows marked ☐ flip as parallel work merges.*
+*Prepared 2026-12-23, updated 2026-12-24 (submissions open).
+Nothing here submits anything; the entry itself is Prasad's step.*
 
 ## Deadline and form status
 
 - **Deadline: 18 January 2027, 23:59 AoE** (Anywhere on Earth).
   Winners early Feb 2027 (~4 designs), March 2027 CMOS5L shuttle.
-- **Final submission form: not yet published** as of 2026-12-23.
-  Both official pages still say it will be added "closer to the
-  deadline" (checked 2026-12-23):
+- **Submissions are OPEN** (organizer email 2026-12-24). Form:
+  <https://docs.google.com/forms/d/e/1FAIpQLSedL7exSkltl9oOoXaoSXMcSUmv0WwTRk4mNAC9xCSn_HaEyQ/viewform>
+- **Resubmitting updates the entry — the latest submission is the one
+  judged.** Strategy: submit early with the current proven state
+  (`v1.6-proven-complete` + datasheet/programming docs once merged),
+  then resubmit after any further polish (layout renders, HID) well
+  before the deadline. There is no benefit to waiting for a perfect
+  final state before the first submission; there is real risk in a
+  first submission attempted on deadline day.
+- Official pages:
   - Jane Street announcement:
     <https://blog.janestreet.com/protocol-emulator-asic-competition/>
   - Tiny Tapeout competition page:
     <https://www.tinytapeout.com/competitions/jane-street-tt-protocol-emulator/>
-- Sign-up (2026-09-27) is the notification channel for the form link.
-  Watch that inbox; also re-check both pages weekly from 2027-01-04.
 - What the form will ask for (per announcement FAQ): link to the
   **public repository** with RTL, tests, and a passing GDS/precheck
   from the Tiny Tapeout flow, plus architecture/ISA documentation,
@@ -32,8 +37,10 @@ is Prasad's step. Rows marked ☐ flip as parallel work merges.*
    (actual firmware in-browser; CAN example = current DLC 0–8
    data-RAM firmware; DRAM window modelled incl. hazard).
 4. Master proof index: `docs/PROVEN_PROTOCOLS.md`.
-5. Datasheet: `docs/info.md` (Tiny Tapeout renders this).
-6. Viewer: `docs/viewer/` on the site.
+5. Technical datasheet: `docs/DATASHEET.md`; programming reference
+   (host sequences + all 39 protocols): `docs/PROGRAMMING.md`.
+6. Tiny Tapeout datasheet: `docs/info.md` (TT renders this).
+7. Viewer: `docs/viewer/` on the site.
 
 ## Current proven state (main)
 
@@ -72,9 +79,12 @@ is Prasad's step. Rows marked ☐ flip as parallel work merges.*
    would, desktop + phone; fix any dead link or stale number.
 6. Confirm AI disclosure present (README + site footer) and wording
    still accurate.
-7. Submit via the official form when published; screenshot/record
-   the confirmation. **Target: submit by 2027-01-15**, three days
-   early, to absorb form/CI surprises.
+7. Submit via the official form (open since 2026-12-24, link above);
+   screenshot/record the confirmation. **Target: first submission as
+   soon as the datasheet branch merges; final resubmission by
+   2027-01-15**, three days early, to absorb form/CI surprises.
+   Resubmission updates the entry, latest judged — every improvement
+   after the first submit is a resubmit, not a risk.
 
 ## Known presentation gaps (decisions for Prasad)
 

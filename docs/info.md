@@ -9,7 +9,7 @@ exact clock cycles, `WAIT` returns the number of cycles actually elapsed, and
 many protocols — the personality is the program, not the silicon.
 
 Firmware images are included for **39 proven protocols** (UART, SPI,
-I²C, 1-Wire, JTAG, SWD, PS/2, CAN TX DLC 0–8, USB low-speed device
+I²C, 1-Wire, JTAG, SWD, PS/2, CAN TX+RX DLC 0–8, USB low-speed device
 enumeration, WS2812, DMX512, MIDI, LIN, and 25 more — master index in
 `docs/PROVEN_PROTOCOLS.md`), each with an independent wire decoder and
 cycle-exact co-simulation evidence. Programs are
@@ -49,11 +49,15 @@ Three blocks, one contract: cycle-exact timing, no hidden stalls.
   into the 1024×8 trace SRAM; host reads the trace back through the host port.
 - **Host port** — 2-wire framed serial interface (RX in, TX out, autobaud
   from a sync byte) with ACK/NACK framing: LOAD_IMEM / VERIFY_IMEM (program
-  load with read-back), RD/WR FIFO data, RD_TRACE, WR_CFG, GO, HALT,
+  load with read-back), RD/WR FIFO data, RD_TRACE, GO, HALT_REQ
+  (WR_CFG/RD_CFG are unimplemented and return NACK_ERR; all pin/
+  Observer configuration is firmware MSR),
   RD_STATUS.
 
-Key ISA points (full spec: `docs/ISA_v0.2.md`, machine-readable:
-`docs/isa_v0.2.yaml`):
+Full technical datasheet: `docs/DATASHEET.md`. Programming
+reference (host sequences, assembler, per-protocol usage for all 39
+protocols): `docs/PROGRAMMING.md`. Key ISA points (full spec:
+`docs/ISA_v0.2.md`, machine-readable: `docs/isa_v0.2.yaml`):
 
 | Field | Bits | Meaning |
 |---|---|---|

@@ -1,0 +1,35 @@
+import matplotlib; matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch, FancyArrowPatch
+NAVY="#123a5f"; TEAL="#0e7c86"; ORANGE="#e07b24"; GREY="#5a6b7a"; LIGHT="#eaf2f8"; GOLD="#c9a227"
+plt.rcParams.update({"font.family":"DejaVu Sans","font.size":9})
+fig,ax=plt.subplots(figsize=(7.4,4.9)); ax.set_xlim(0,10); ax.set_ylim(0,6.6); ax.axis("off")
+def box(x,y,w,h,text,fc=LIGHT,ec=NAVY,fs=8,bold=False):
+    ax.add_patch(FancyBboxPatch((x,y),w,h,boxstyle="round,pad=0.02,rounding_size=0.08",fc=fc,ec=ec,lw=1.2))
+    ax.text(x+w/2,y+h/2,text,ha="center",va="center",fontsize=fs,weight="bold" if bold else "normal")
+def arrow(p1,p2,text=None,ty=0.14):
+    ax.add_patch(FancyArrowPatch(p1,p2,arrowstyle="-|>",mutation_scale=11,color=NAVY,lw=1.2,shrinkA=1,shrinkB=1))
+    if text: ax.text((p1[0]+p2[0])/2,(p1[1]+p2[1])/2+ty,text,ha="center",fontsize=7.5,color=NAVY,
+                      bbox=dict(fc="white",ec="none",pad=0.6))
+box(0.2,4.3,1.8,1.3,"HOST\nMCU / PC\nUSB-UART","#fff3e6",ORANGE,bold=True)
+box(2.7,4.3,1.9,1.3,"HOST PORT\nu_host\nframed serial\nACK / NACK")
+box(5.15,4.55,2.45,1.45,"PE ENGINE\nu_pe · Tarang-32\n16×16-bit GPRs\ntimed ISA · 9-bit PC","#e6f4f6",TEAL,bold=True)
+box(5.15,2.35,2.45,1.45,"OBSERVER\nu_obs\nEDGE/PATTERN/PULSE\n32-bit timestamps","#fdf6e0",GOLD,bold=True)
+box(8.15,5.15,1.65,0.85,"u_imem\n512×32 SRAM",fs=8)
+box(8.15,4.1,1.65,0.85,"u_dram\n512×32 · 2 KiB",fs=8)
+box(8.15,2.65,1.65,0.85,"u_tmem 1024×8\n204 entries",fs=8)
+box(2.7,0.7,1.9,1.15,"PIN FABRIC\nPDIR·PMASK·PMODE\n2-FF synchroniser",fs=8)
+box(0.2,0.7,1.8,1.15,"TARGET\ndevice / bus\nPIN0–PIN7","#fff3e6",ORANGE,bold=True)
+arrow((2.0,5.15),(2.7,5.15),"HP_RX/TX",0.16)
+arrow((4.6,5.45),(5.3,5.45),"load·GO·FIFOs",0.16)
+arrow((4.6,4.6),(5.3,3.5),"RD_TRACE",0.1)
+arrow((7.6,5.6),(8.15,5.6),"fetch",0.14)
+arrow((7.6,4.9),(8.15,4.55),"window",0.12)
+arrow((7.6,3.05),(8.15,3.05),"entries",0.14)
+arrow((5.9,4.55),(4.2,1.85),"pin ops",0.05)
+arrow((5.9,2.35),(4.3,1.85),"watch only",-0.28)
+arrow((2.7,1.28),(2.0,1.28),"8 pins",0.16)
+ax.text(6.45,1.95,"no PE path to trace memory",ha="center",fontsize=7.5,color=GREY,style="italic")
+ax.text(5,6.35,"Functional block diagram — engine, independent Observer, host port, three SRAMs",ha="center",fontsize=9,color=GREY)
+fig.savefig("/tmp/tarang-ds/figs/block.png",dpi=300,bbox_inches="tight",facecolor="white")
+print("block fixed")
